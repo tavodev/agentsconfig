@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.3.1 — 2026-12-07
+
+Build 6. Arrives through Sparkle for users of 0.2.0 and 0.3.0.
+
 - Faster with a large history and many agents: recording the first version of many new files no longer rescans the whole History folder once per file (400 new files over 1,500 history folders: 129 s → 0.7 s), so adding a project or plugins no longer freezes the app for seconds. The sidebar, the MCP matrix with a project selected and the security lint no longer rebuild the agent catalog, recompare every MCP source per cell or recompile the secret-key pattern for every key.
 - Fixed a rare "unsafe path" history error when two writers (another instance or process) recorded history while the History folder was being created: the folder is now created while holding the history lock, so its creation can no longer change it under a writer that is validating it.
 
