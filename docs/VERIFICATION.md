@@ -49,6 +49,27 @@ Publication review and decisions are tracked in
 [#5](https://github.com/tavodev/agentsconfig/issues/5). Raw logs, temporary paths
 and session inventories are not part of the documentation shipped to readers.
 
+## Release 0.3.1
+
+On 2026-12-07 the 0.3.1 / build 6 candidate (`2009eea`) was verified on macOS
+26.7.3 and Xcode 26.1.1 (17B100) with XcodeGen 2.46.0:
+
+| Check | Result |
+| --- | --- |
+| Hostless Swift tests | 412 tests in 41 suites passed |
+| Isolated graphical suite | 34 tests executed and passed, zero failures |
+| Publication guard | No credential-pattern findings; its 10 tests and the 25 legacy-export tests passed |
+| Multiprocess history | Plaintext and encrypted: four writers, 121 unique readable versions each |
+| Universal Release archive/export | arm64 and x86_64; Developer ID, secure timestamp and hardened runtime on the app and the five Sparkle components; no `get-task-allow`; no personal or build paths in the executable |
+| Apple notarization | App and DMG accepted separately, no reported issues; both tickets stapled; Gatekeeper: Notarized Developer ID |
+| Sparkle feed | `sign_update --verify` passed for the DMG and the feed; `releases/latest/download/appcast.xml` serves the 0.3.1 feed; downloaded assets match `SHA256SUMS.txt` |
+| Installed copy | The published DMG's app replaced a 0.3.0 install by hand on the same Mac and launched; Gatekeeper: Notarized Developer ID |
+
+Performance figures for the history and view changes come from model benchmarks
+and `sample` runs (see [#34](https://github.com/tavodev/agentsconfig/issues/34)–[#36](https://github.com/tavodev/agentsconfig/issues/36)
+for what remains unmeasured). Updating an installed copy through Sparkle and a
+clean-machine install remain open in [#6](https://github.com/tavodev/agentsconfig/issues/6).
+
 ## Release 0.3.0
 
 On 2026-11-03 the 0.3.0 / build 5 candidate (`9b23f42`) was verified on macOS
