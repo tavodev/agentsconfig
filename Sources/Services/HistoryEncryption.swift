@@ -50,12 +50,14 @@ struct HistoryEncryption {
         return lstat(url.path, &info) == 0 ? info.st_mode & S_IFMT : nil
     }
     func withRootLock<T>(create: Bool, _ body: () throws -> T) throws -> T {
-        if Self.type(root) == nil {
+        switch Self.type(root) {
+        case nil:
             guard errno == ENOENT else { throw Failure.unsafePath }
             if !create { throw RootAbsent() }
-            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            try FileManager.default.createDirectory(at: root.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        case S_IFDIR?: break
+        default: throw SnapshotStore.HistoryError.unsafeHistoryRoot(root.path)
         }
-        guard Self.type(root) == S_IFDIR else { throw SnapshotStore.HistoryError.unsafeHistoryRoot(root.path) }
         // Outside History: purge keeps its old plaintext contract and never unlinks the root lock.
         let lock = root.deletingLastPathComponent().appendingPathComponent("." + root.lastPathComponent + ".history.lock")
         let fd = open(lock.path, O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0o600)
@@ -63,6 +65,9 @@ struct HistoryEncryption {
         defer { close(fd) }
         guard flock(fd, LOCK_EX) == 0 else { throw Failure.cannotLock }
         defer { flock(fd, LOCK_UN) }
+        if create, Self.type(root) == nil {
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        }
         var held = stat(), current = stat()
         guard fstat(fd, &held) == 0, held.st_mode & S_IFMT == S_IFREG,
               lstat(lock.path, &current) == 0, held.st_dev == current.st_dev, held.st_ino == current.st_ino,

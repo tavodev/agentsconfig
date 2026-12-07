@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fixed a rare "unsafe path" history error when two writers (another instance or process) recorded history while the History folder was being created: the folder is now created while holding the history lock, so its creation can no longer change it under a writer that is validating it.
+
 ## 0.3.0 — 2026-11-03
 
 Build 5. Arrives through Sparkle for users of 0.2.0.
