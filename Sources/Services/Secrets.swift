@@ -9,8 +9,12 @@ import Foundation
         #"credential|private[-_.]?key|client[-_.]?secret|bearer|authorization|refresh[-_.]?token"#
     static let maskedValue = "••••••••"
 
+    // Compiled once: `range(of:options: .regularExpression)` recompiled the pattern on every key.
+    private static let secretKeyExpression = try! NSRegularExpression(pattern: #"(?i)(?:"# + keyToken + ")")
+    private static let urlExpression = try! NSRegularExpression(pattern: #"[A-Za-z][A-Za-z0-9+.-]*://[^\s<>\"']+"#)
+
     static func isSecretKey(_ key: String) -> Bool {
-        key.range(of: #"(?i)(?:"# + keyToken + ")", options: .regularExpression) != nil
+        secretKeyExpression.firstMatch(in: key, range: NSRange(key.startIndex..., in: key)) != nil
     }
 
     static func isSensitive(_ value: Any, path: String) -> Bool {
@@ -28,13 +32,11 @@ import Foundation
         }
         // Commands and source lines may embed a credential-bearing URL rather
         // than consist solely of that URL. Never expose it through a summary.
-        if let expression = try? NSRegularExpression(pattern: #"[A-Za-z][A-Za-z0-9+.-]*://[^\s<>\"']+"#) {
-            let string = text as NSString
-            for match in expression.matches(in: text, range: NSRange(location: 0, length: string.length)) {
-                if let url = URLComponents(string: string.substring(with: match.range)),
-                   url.user != nil || url.password != nil || url.queryItems?.contains(where: { isSecretKey($0.name) }) == true {
-                    return true
-                }
+        let string = text as NSString
+        for match in urlExpression.matches(in: text, range: NSRange(location: 0, length: string.length)) {
+            if let url = URLComponents(string: string.substring(with: match.range)),
+               url.user != nil || url.password != nil || url.queryItems?.contains(where: { isSecretKey($0.name) }) == true {
+                return true
             }
         }
         return false

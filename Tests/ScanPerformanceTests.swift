@@ -102,6 +102,35 @@ struct ScanPerformanceTests {
         await watcher.synchronize()
     }
 
+    /// The matrix reads `comparedMcpSources` once per cell; the memo must follow the index and filters.
+    @Test func comparedMcpSourcesFollowIndexAndFilters() throws {
+        let env = try TestEnvironment()
+        defer { env.teardown() }
+        try env.installClaude()
+        let project = try env.makeProjectRoot()
+        defer { try? FileManager.default.removeItem(at: project) }
+        try env.write(root: project, ".mcp.json", "{\"mcpServers\":{\"docs\":{\"command\":\"npx\",\"args\":[\"other\"]}}}")
+        let store = env.makeStore()
+        store.addProject(path: project.path)
+        func states() -> [String] { store.comparedMcpSources.map { $0.entry.name + ":" + $0.state }.sorted() }
+        store.mcpProjectFilter = "__all__"
+        let all = states()
+        #expect(states() == all)
+        store.mcpProjectFilter = ""
+        #expect(states() != all)
+        #expect(store.comparedMcpSources.contains { $0.state == "Outside context" })
+        store.mcpProjectFilter = project.path
+        #expect(store.comparedMcpSources.contains { $0.state == "Shadowed" })
+        store.mcpProjectFilter = "__all__"
+        #expect(states() == all)
+        #expect(!store.comparedMcpSources.contains { $0.entry.name == "extra" })
+        let path = project.appendingPathComponent(".mcp.json").path
+        try env.write(root: project, ".mcp.json", "{\"mcpServers\":{\"extra\":{\"command\":\"npx\"}}}")
+        store.handleFileChanged(path)
+        #expect(store.mcpIndex.contains { $0.name == "extra" })
+        #expect(store.comparedMcpSources.contains { $0.entry.name == "extra" })
+    }
+
     @Test func minimalRootsDropNestedPaths() {
         #expect(TreeWatcher.minimalRoots(["/a/b", "/a", "/a/b/c", "/ab", "/c"]) == ["/a", "/ab", "/c"])
         #expect(TreeWatcher.minimalRoots(["/a", "/a-b", "/a/b"]) == ["/a", "/a-b"])

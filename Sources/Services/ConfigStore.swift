@@ -47,7 +47,9 @@ final class ConfigStore {
     private(set) var lastEventAt: Date?
     private(set) var watchedCount = 0
     private(set) var activity: [ActivityEvent] = []
-    private(set) var mcpIndex: [McpServerEntry] = []
+    private(set) var mcpIndex: [McpServerEntry] = [] { didSet { mcpIndexRevision += 1 } }
+    @ObservationIgnored private var mcpIndexRevision = 0
+    @ObservationIgnored private var comparedMcpCache: (revision: Int, project: String, profile: String, value: [McpComparedSource])?
     /// Registered project/repository roots inspected for local config,
     /// in addition to the global (home-rooted) agents.
     private(set) var projectRoots: [String] = AppSettings.defaults.stringArray(forKey: "projectRoots") ?? []
@@ -57,8 +59,15 @@ final class ConfigStore {
     var selectedMcpName: String?
     var mcpProjectFilter = "__all__"
     var mcpProfileFilter = ""
+    /// Read once per matrix cell: memoized per index revision and filter (the reads keep observation tracking).
     var comparedMcpSources: [McpComparedSource] {
-        McpComparison.sources(mcpIndex, project: mcpProjectFilter == "__all__" ? nil : mcpProjectFilter, profile: mcpProfileFilter)
+        let index = mcpIndex, project = mcpProjectFilter, profile = mcpProfileFilter
+        if let cached = comparedMcpCache, cached.revision == mcpIndexRevision, cached.project == project, cached.profile == profile {
+            return cached.value
+        }
+        let value = McpComparison.sources(index, project: project == "__all__" ? nil : project, profile: profile)
+        comparedMcpCache = (mcpIndexRevision, project, profile, value)
+        return value
     }
     var contextualMcpIndex: [McpServerEntry] {
         comparedMcpSources.filter { $0.state != "Outside context" }.map(\.entry)
@@ -521,9 +530,10 @@ final class ConfigStore {
     func hookMap(projectRoot: String) -> [HookMapEntry] {
         var seen = Set<String>()
         var sources: [HookMapSource] = []
+        let names = Dictionary(AgentRegistry.definitions.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
         for agent in agents where agent.projectRoot == nil || agent.projectRoot == projectRoot {
             let family = agent.id.components(separatedBy: "::")[0]
-            let name = AgentRegistry.definitions.first { $0.id == family }?.name ?? agent.name
+            let name = names[family] ?? agent.name
             for file in agent.files where file.exists && file.format.isStructured
                 && seen.insert(family + "|" + file.path).inserted {
                 guard let tree = documents[file.path]?.tree as? [String: Any], tree["hooks"] is [String: Any] else { continue }

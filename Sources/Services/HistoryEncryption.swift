@@ -44,6 +44,10 @@ struct HistoryEncryption {
     }
     private static let cacheLock = NSLock()
     nonisolated(unsafe) private static var validatedRoots: [String: ValidatedRepresentation] = [:]
+    /// Roots whose lock this process holds, with the representation validated during that hold. The flock
+    /// excludes every cooperating writer, so later changes in the hold are our own encoded writes; creating
+    /// a history dir changes the root fingerprint, and must not force a full rescan per new path.
+    nonisolated(unsafe) private static var heldRoots: [String: Bool?] = [:]
     private var markerURL: URL { root.appendingPathComponent(Self.markerName) }
     static func type(_ url: URL) -> mode_t? {
         var info = stat()
@@ -72,6 +76,8 @@ struct HistoryEncryption {
         guard fstat(fd, &held) == 0, held.st_mode & S_IFMT == S_IFREG,
               lstat(lock.path, &current) == 0, held.st_dev == current.st_dev, held.st_ino == current.st_ino,
               Self.type(root) == S_IFDIR else { throw Failure.cannotLock }
+        Self.cacheLock.withLock { Self.heldRoots[root.path] = .some(nil) }
+        defer { _ = Self.cacheLock.withLock { Self.heldRoots.removeValue(forKey: root.path) } }
         return try body()
     }
     private func marker(verify: Bool = true) throws -> Marker? {
@@ -125,8 +131,12 @@ struct HistoryEncryption {
     }
     private func validateRepresentation(encrypted: Bool) throws {
         guard Self.type(root) == S_IFDIR else { return }
+        if Self.cacheLock.withLock({ Self.heldRoots[root.path] == Optional(Optional(encrypted)) }) { return }
         let before = try fingerprint()
-        if Self.cacheLock.withLock({ Self.validatedRoots[root.path].map { $0.fingerprint == before && $0.encrypted == encrypted } ?? false }) { return }
+        if Self.cacheLock.withLock({ Self.validatedRoots[root.path].map { $0.fingerprint == before && $0.encrypted == encrypted } ?? false }) {
+            markHeldValidation(encrypted)
+            return
+        }
         onRepresentationScan()
         for url in try regularFiles() {
             let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
@@ -139,6 +149,10 @@ struct HistoryEncryption {
         }
         guard try fingerprint() == before else { throw Failure.unsafePath }
         rememberRepresentation(encrypted: encrypted, fingerprint: before)
+        markHeldValidation(encrypted)
+    }
+    private func markHeldValidation(_ encrypted: Bool?) {
+        Self.cacheLock.withLock { if Self.heldRoots[root.path] != nil { Self.heldRoots[root.path] = .some(encrypted) } }
     }
     private func fingerprint() throws -> String {
         func stamp(_ url: URL) throws -> String {
@@ -227,6 +241,7 @@ struct HistoryEncryption {
                 try save(target) // Publish transition before replacing the first content file.
             }
             let symmetric = try key(target)
+            markHeldValidation(nil) // The migration mixes representations until the final marker.
             for url in try regularFiles(secureDirectories: true) {
                 let existing = try rawRead(url)
                 let encrypted = existing.starts(with: Self.header)

@@ -219,6 +219,9 @@ Límite: `AGENTSCONFIG_HOME` solo redirige rutas. Para UI aislada, usar
 - `Sources/Services/McpComparison.swift` — alcance/perfil, fuentes sustituidas,
   deshabilitadas y ambiguas, y diff semántico con argumentos ordenados y secretos
   redactados. No comprueba conectividad ni autenticación.
+  `ConfigStore.comparedMcpSources` se memoiza por revisión de `mcpIndex` y
+  filtros (la matriz lo lee por celda). `AgentRegistry.definitions` reconstruye
+  el catálogo (con E/S de Orca) en cada acceso: no leerlo en bucles ni por fila.
 - `Sources/Services/McpStaticCheck.swift` — comprobación estática por
   servidor MCP (comando en PATH/ejecutable, `${VAR}`, env vacías, `cwd`,
   rutas de args, `${file:}`, URL) sin lanzar procesos MCP. `ConfigStore`

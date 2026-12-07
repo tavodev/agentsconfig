@@ -90,7 +90,11 @@ new store instances; a stale preference cannot make an encrypted store write
 plaintext. The root representation preflight is cached using filesystem
 identity and timestamps of the root and marker. Removing or replacing the
 marker, or recreating the root, invalidates it. Keys and marker authentication
-are not cached by that preflight.
+are not cached by that preflight. Within one hold of the root lock, a
+representation already validated is not scanned again: the history folder a
+new path creates changes the root timestamps, and rescanning every retained
+version for each first snapshot made baselines quadratic. A conversion clears
+that per-hold state before it starts mixing representations.
 
 The cache avoids scanning all retained versions for every snapshot. It does not
 promise immediate discovery of arbitrary manual edits inside unrelated nested

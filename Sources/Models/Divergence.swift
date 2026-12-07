@@ -56,9 +56,9 @@ struct Divergence: Identifiable {
                        read: (String) -> String?) -> [Divergence] {
         let inScope = agents.filter { scope.isEmpty ? $0.projectRoot == nil : $0.projectRoot == scope && $0.submodulePath == nil }
         let families = Set(inScope.map(family))
-        func name(_ family: String) -> String {
-            AgentRegistry.definitions.first { $0.id == family }?.name ?? family
-        }
+        // The catalog is rebuilt (touching disk) on every access: resolve names once per detection.
+        let names = Dictionary(AgentRegistry.definitions.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+        func name(_ family: String) -> String { names[family] ?? family }
         return instructions(families: families, scope: scope, name: name, read: read)
             + skills(agents: inScope, families: families, scope: scope, name: name, read: read)
             + mcpDefinitions(mcp, scope: scope, name: name)

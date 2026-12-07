@@ -226,6 +226,20 @@ struct HistoryEncryptionTests {
         #expect(throws: (any Error).self) { try s.record(path: env.path("new.json"), content: "no downgrade", origin: .app, changes: []) }
         #expect(scans > initial)
     }
+    /// Repro: a new path creates its history dir under the root, which changed the root fingerprint
+    /// inside the same lock hold, so every first snapshot rescanned the whole tree (quadratic baselines).
+    @Test func baselinesForManyNewPathsDoNotRescanTheTree() throws {
+        let env = try TestEnvironment(); defer { env.teardown() }
+        let keys = MemoryHistoryKeys(); var s = store(env, keys)
+        var scans = 0; s.onEncryptionScan = { scans += 1 }
+        for n in 0..<20 { _ = try s.record(path: env.path("fake/plain-\(n).json"), content: "\(n)", origin: .baseline, changes: []) }
+        #expect(scans <= 1)
+        try s.setEncryption(enabled: true)
+        let initial = scans
+        for n in 0..<20 { _ = try s.record(path: env.path("fake/sealed-\(n).json"), content: "\(n)", origin: .baseline, changes: []) }
+        #expect(scans <= initial + 1)
+        for n in 0..<20 { #expect(try s.loadHistory(for: env.path("fake/sealed-\(n).json")).count == 1) }
+    }
     @Test func defaultProviderNeverTouchesKeychainInIsolatedRun() throws {
         let env = try TestEnvironment(); defer { env.teardown() }
         let s = env.makeSnapshots()
