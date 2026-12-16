@@ -155,6 +155,63 @@ struct SnapshotStore {
             }
         } catch is HistoryEncryption.RootAbsent { return [] }
     }
+    /// `loadHistory(for:)` for many paths under one root-lock hold (a scan
+    /// preloads every tracked file). Same per-path results and errors.
+    func loadHistories(for paths: [String]) -> [String: Result<[FileVersion], Error>] {
+        func all(_ result: Result<[FileVersion], Error>) -> [String: Result<[FileVersion], Error>] {
+            Dictionary(paths.map { ($0, result) }, uniquingKeysWith: { first, _ in first })
+        }
+        guard !paths.isEmpty else { return [:] }
+        do {
+            return try encryption.withRootLock(create: false) {
+                do { try encryption.requireReadable() } catch { return all(.failure(error)) }
+                var out: [String: Result<[FileVersion], Error>] = [:]
+                for path in paths where out[path] == nil {
+                    out[path] = Result { try loadHistoryUnlocked(for: path) }
+                }
+                return out
+            }
+        } catch is HistoryEncryption.RootAbsent {
+            return all(.success([]))
+        } catch {
+            return all(.failure(error))
+        }
+    }
+    /// Baseline snapshots for files without history, recorded in chunks
+    /// under the root lock (a first launch records hundreds). A path whose
+    /// index gained entries meanwhile (e.g. a save) is left alone. Returns
+    /// each path's history afterwards, or the error a single `record` would.
+    func recordBaselines(_ items: [(path: String, content: String)],
+                         chunk: Int = 32) -> [String: Result<[FileVersion], Error>] {
+        var out: [String: Result<[FileVersion], Error>] = [:]
+        var start = 0
+        while start < items.count {
+            let batch = items[start..<min(items.count, start + chunk)]
+            start += chunk
+            do {
+                try encryption.withRootLock(create: true) {
+                    do { try encryption.requireWritable() } catch {
+                        for item in batch { out[item.path] = .failure(error) }
+                        return
+                    }
+                    var wrote = false
+                    for item in batch {
+                        out[item.path] = Result {
+                            if try loadHistoryUnlocked(for: item.path).isEmpty {
+                                wrote = try recordUnlocked(path: item.path, content: item.content,
+                                                           origin: .baseline, changes: []) != nil || wrote
+                            }
+                            return try loadHistoryUnlocked(for: item.path)
+                        }
+                    }
+                    if wrote { encryption.didWrite() }
+                }
+            } catch {
+                for item in batch { out[item.path] = .failure(error) }
+            }
+        }
+        return out
+    }
     func content(for path: String, version: FileVersion) -> String? {
         try? encryption.withRootLock(create: false) {
             try encryption.requireReadable()
@@ -258,31 +315,34 @@ struct SnapshotStore {
     /// Returns the paths it could not secure.
     @discardableResult
     private func secureExistingPermissionsUnlocked() -> [String] {
-        let fm = FileManager.default
+        // readdir + one lstat per entry: the FileManager enumerator with URL
+        // resource values held the root lock ~10× longer on large histories.
         var failed: [String] = []
-        guard fm.fileExists(atPath: root.path),
-              let enumerator = fm.enumerator(
-                  at: root, includingPropertiesForKeys: [.isDirectoryKey])
-        else { return failed }
-        var targets: [(url: URL, isDir: Bool)] = [(root, true)]
-        for case let url as URL in enumerator {
-            let isDir = (try? url.resourceValues(forKeys: [.isDirectoryKey]))?
-                .isDirectory ?? false
-            targets.append((url, isDir))
-        }
-        for t in targets {
+        var info = stat()
+        guard lstat(root.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else { return failed }
+        func secure(_ path: String, mode: mode_t, isDir: Bool) {
             // Already private: skip the metadata write (this runs every launch).
-            var info = stat()
+            let wanted: mode_t = isDir ? 0o700 : 0o600
+            guard mode & 0o777 != wanted else { return }
             // Permission hardening must not chmod a symlink's outside target.
-            if lstat(t.url.path, &info) == 0, info.st_mode & S_IFMT == S_IFLNK { continue }
-            if lstat(t.url.path, &info) == 0, info.st_mode & S_IFMT != S_IFLNK,
-               Int(info.st_mode & 0o777) == (t.isDir ? 0o700 : 0o600) { continue }
-            do {
-                try fm.setAttributes(
-                    [.posixPermissions: NSNumber(value: t.isDir ? 0o700 : 0o600)],
-                    ofItemAtPath: t.url.path)
-            } catch {
-                failed.append(t.url.path)
+            if fchmodat(AT_FDCWD, path, wanted, AT_SYMLINK_NOFOLLOW) != 0 { failed.append(path) }
+        }
+        secure(root.path, mode: info.st_mode, isDir: true)
+        var pending = [root.path]
+        while let directory = pending.popLast() {
+            guard let handle = opendir(directory) else { continue }
+            defer { closedir(handle) }
+            while let entry = readdir(handle) {
+                let name = withUnsafeBytes(of: entry.pointee.d_name) { raw in
+                    String(decoding: raw.prefix(Int(entry.pointee.d_namlen)), as: UTF8.self)
+                }
+                guard name != ".", name != ".." else { continue }
+                let path = directory + "/" + name
+                guard lstat(path, &info) == 0 else { continue }
+                let type = info.st_mode & S_IFMT
+                if type == S_IFLNK { continue }
+                secure(path, mode: info.st_mode, isDir: type == S_IFDIR)
+                if type == S_IFDIR { pending.append(path) }
             }
         }
         return failed

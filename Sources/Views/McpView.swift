@@ -4,9 +4,7 @@ import SwiftUI
 /// every global/project source. Project-local configurations have synthetic
 /// ids (`codex::/path/to/project`), which must not turn a narrow matrix into
 /// one column per project.
-private func mcpAgentFamilyID(_ id: String) -> String {
-    String(id.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false).first ?? Substring(id))
-}
+private func mcpAgentFamilyID(_ id: String) -> String { ConfigStore.mcpMatrixFamily(id) }
 
 private func mcpMatrixAgents(_ agents: [Agent]) -> [Agent] {
     var families = Set<String>()
@@ -125,7 +123,8 @@ struct McpMatrixRow: View {
     @Environment(ConfigStore.self) private var store
 
     var body: some View {
-        let all = store.contextualMcpIndex.filter { $0.name == name }
+        let summary = store.mcpMatrixSummary
+        let all = summary.contextualByName[name] ?? []
         let entries = all.filter { !store.isOrcaMirror($0) }
         let mirrors = all.count - entries.count
         let ownerIDs = Set(all.map { mcpAgentFamilyID($0.agentID) })
@@ -142,7 +141,7 @@ struct McpMatrixRow: View {
                             .help(L("Copies Orca makes for its accounts, identical to their source. Shown with the source in Server details."))
                     }
                     McpCheckBadge(findings: entries.flatMap { store.mcpChecks(for: $0) })
-                    if store.mcpDefinitionsDiverge(name) {
+                    if summary.diverging.contains(name) {
                         Label(L("Differs"), systemImage: "arrow.triangle.branch")
                             .font(.caption).foregroundStyle(.orange)
                             .help(L("Agents define this server differently. Compare them in Server details."))
@@ -153,7 +152,7 @@ struct McpMatrixRow: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             ForEach(agents) { agent in
                 let has = ownerIDs.contains(mcpAgentFamilyID(agent.id))
-                let states = Set(store.comparedMcpSources.filter { $0.entry.name == name && mcpAgentFamilyID($0.entry.agentID) == mcpAgentFamilyID(agent.id) && !["Outside context", "Shadowed"].contains($0.state) }.map(\.state))
+                let states = summary.states[name]?[mcpAgentFamilyID(agent.id)] ?? []
                 Image(systemName: states.contains("Ambiguous") ? "exclamationmark.triangle" : states == ["Disabled"] ? "pause.circle" : has ? "checkmark.circle" : "minus")
                     .font(.body)
                     .foregroundStyle(has ? Color.primary : Color.secondary)
@@ -187,7 +186,7 @@ struct McpDetailView: View {
     @Environment(ConfigStore.self) private var store
 
     private var entries: [McpServerEntry] {
-        store.contextualMcpIndex.filter { $0.name == store.selectedMcpName }
+        store.selectedMcpName.flatMap { store.mcpMatrixSummary.contextualByName[$0] } ?? []
     }
 
     private var agents: [Agent] { mcpMatrixAgents(store.agents) }

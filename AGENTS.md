@@ -32,6 +32,9 @@ notificaciones. Cada test usa `TestEnvironment` (home temporal canonizado +
 suite UserDefaults exclusiva + fixtures ficticios de Claude/Codex/Gemini/
 OpenCode). Todas las suites cuelgan de `AgentsConfigTestSuite.serialized`: serializar
 hermanas por separado no impide solapamientos durante `await`.
+`ScanBenchmarkTests` (opt-in, home sintético grande) imprime `BENCH …` con
+`TEST_RUNNER_AGENTSCONFIG_BENCH=1` delante del comando de tests; compilar con
+`SWIFT_OPTIMIZATION_LEVEL=-O` para cifras comparables (`docs/VERIFICATION.md`).
 
 Para correr la app contra un home alternativo (demos, screenshots) sin tocar
 tus configs reales:
@@ -150,13 +153,33 @@ Límite: `AGENTSCONFIG_HOME` solo redirige rutas. Para UI aislada, usar
   carpeta nueva no excluida (`DiscoveryTree.projectSkipNames`) o marcador de
   config (`projectMarkerNames`: primeros componentes de `localSources` +
   `.gitmodules`) → `scheduleRefresh()`; entradas en un dir fuente → rescan
-  del agente. Editar código, builds y `node_modules` no re-escanean.
+  del agente, salvo que el nombre no case con el glob de ninguna de sus
+  fuentes ni con un archivo declarado en esa carpeta (`sourceDirectoryGlobs`;
+  skills y fuentes recursivas = "*"): así los temporales que los clientes
+  escriben en `~/.codex` no re-escanean. Editar
+  código, builds y `node_modules` no re-escanean. `rescan(agentID:)` es
+  síncrono, comparte una caché de `DiscoveryTree` y solo recalcula las
+  carpetas vigiladas de ese agente (`agentWatchDirectories`).
 - Escaneo: `refresh()` = `apply(scan(input))`. `scan` es `nonisolated` (detección,
   proyectos, watch plan, lectura+parse+hash+historial de precargas, MCP
   volátil); `apply` solo muta estado en MainActor. `refresh()` sigue síncrono
   (tests/modelo); UI, arranque (`ConfigStore(backgroundScan: true)`) y
   eventos usan `scheduleRefresh()` (coalesce + descarte por generación;
   `waitForRefresh()` para tests). Añadir proyecto es síncrono a propósito.
+  `scheduleRefresh` lanza la primera pasada al instante (si esperara al
+  MainActor, el layout inicial la retrasaba ~300 ms). `scan` lee el catálogo
+  una vez por pasada y paraleliza con `ConfigStore.parallelMap` (agentes
+  globales, proyectos, carpetas de submódulos, lectura+parseo+hash, lint);
+  `parallelMap` re-enlaza la caché de `DiscoveryTree`, que como task-local no
+  pasa a los hilos de `concurrentPerform`. También lintea todos los documentos
+  (`ScanResult.lint`), lee los historiales con `SnapshotStore.loadHistories`
+  bajo un solo root lock y graba las baselines de archivos nuevos con
+  `recordBaselines` (lotes de 32, solo si el índice sigue vacío) con la misma
+  regla que `keepsHistory`. `apply` y `rescan` reutilizan `lintMemo` mientras
+  coincidan hash, reglas silenciadas e idioma; un lint que consultó el disco
+  (`Linter.dependsOnDisk`: destinos de hooks, `~/.orca`, baseline de Orca)
+  solo se reutiliza al publicar el escaneo que lo calculó. La auditoría de permisos del
+  historial corre después del primer escaneo (sostiene el root lock).
   `DiscoveryTree` usa `readdir`/`d_type`, rutas `String` nativas (no
   `NSString`: forzaba copias en cada comparación), orden por bytes y caché
   por pasada (`withCache`). Tiempos: `log stream --info --predicate
@@ -220,7 +243,10 @@ Límite: `AGENTSCONFIG_HOME` solo redirige rutas. Para UI aislada, usar
   deshabilitadas y ambiguas, y diff semántico con argumentos ordenados y secretos
   redactados. No comprueba conectividad ni autenticación.
   `ConfigStore.comparedMcpSources` se memoiza por revisión de `mcpIndex` y
-  filtros (la matriz lo lee por celda). `AgentRegistry.definitions` reconstruye
+  filtros; `mcpMatrixSummary` (entradas por nombre, estados por familia y
+  divergencias) y `divergences(projectRoot:)` se memoizan por
+  `workspaceRevision`, que sube con cualquier cambio de `agents`, `documents`,
+  `mcpIndex` u `orcaMcpOrigins`: las vistas los leen en cada render. `AgentRegistry.definitions` reconstruye
   el catálogo (con E/S de Orca) en cada acceso: no leerlo en bucles ni por fila.
 - `Sources/Services/McpStaticCheck.swift` — comprobación estática por
   servidor MCP (comando en PATH/ejecutable, `${VAR}`, env vacías, `cwd`,
@@ -285,6 +311,11 @@ Límite: `AGENTSCONFIG_HOME` solo redirige rutas. Para UI aislada, usar
   `ConfigStore.setLintRuleMuted` (persistido en `UserDefaults["mutedLintRules"]`,
   igual que `excludedHistoryPaths`); los diagnósticos base (parse errors,
   claves sin catalogar, tipos) no tienen `ruleID` y no son silenciables.
+  `Linter` no está aislado al MainActor (el escaneo lo ejecuta en paralelo):
+  regex precompiladas y prefiltros por bytes (`containsBytes`; el
+  `String.contains` de la stdlib compara `Character`s y dominaba el lint).
+  `L(...)` funciona en cualquier hilo: en el principal lee `Loc.shared.lang`
+  (observable); fuera, el espejo `Loc.backgroundLanguage`.
 - `Sources/Services/DocsCatalog.swift` — doc por archivo (ⓘ junto al nombre)
   y por clave (ⓘ junto a cada fila en "Todas las claves"/tarjetas). Ambas
   búsquedas emparejan por **sufijo relativo** (`pathSuffixDocs`/
@@ -356,6 +387,7 @@ Límite: `AGENTSCONFIG_HOME` solo redirige rutas. Para UI aislada, usar
 - `Sources/Services/Secrets.swift` — detección/enmascaramiento de
   apiKeys/tokens: una sola lista de tokens alimenta `isSecretKey`,
   `maskText` (JSON/TOML/shell) y `maskLine` (diffs por líneas).
+  `isSecretKey`/`isSensitive`/`displayText`/`maskLine` son `nonisolated`.
 - `Sources/Services/AppSettings.swift` — preferencias (UserDefaults) usadas
   por watcher/snapshots/notifier; `AppSettings.defaults` es el seam de tests.
 - `Sources/Services/AppUpdates.swift` — actualización automática con Sparkle 2

@@ -171,7 +171,7 @@ extension OrcaIntegration {
 
     /// Notices for a Codex home's `config.toml` from its baseline. Static
     /// texts plus key names only: values are never shown.
-    @MainActor static func codexBaselineIssues(_ observation: CodexBaselineObservation) -> [FileIssue] {
+    static func codexBaselineIssues(_ observation: CodexBaselineObservation) -> [FileIssue] {
         switch observation {
         case .absent:
             return []
@@ -197,7 +197,7 @@ extension OrcaIntegration {
 
     /// Baseline notices for `path` when it is the `config.toml` of an Orca
     /// Codex home; empty for any other file.
-    @MainActor static func codexBaselineIssues(configPath path: String) -> [FileIssue] {
+    static func codexBaselineIssues(configPath path: String) -> [FileIssue] {
         guard let home = home(containing: path), home.kind == .codex, path == home.path + "/config.toml" else { return [] }
         return codexBaselineIssues(readCodexBaseline(home: home.path))
     }

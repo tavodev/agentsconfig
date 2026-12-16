@@ -143,9 +143,11 @@ enum AgentRegistry {
     static var definitions: [AgentDefinition] { AgentCatalog.expanding(baseDefinitions) }
 
     /// Detect installed agents and resolve their file lists.
-    static func detect() -> [Agent] {
+    static func detect(definitions: [AgentDefinition] = definitions) -> [Agent] {
         let fm = FileManager.default
-        return definitions.compactMap { def in
+        // Agents resolve independent trees: resolve them concurrently, in catalog order.
+        return ConfigStore.parallelMap(definitions.count) { index -> Agent? in
+            let def = definitions[index]
             guard let hit = def.detectionPaths.first(where: {
                 fm.fileExists(atPath: AppPaths.expand($0))
             }) else { return nil }
@@ -153,7 +155,7 @@ enum AgentRegistry {
                 id: def.id, name: def.name, symbol: def.symbol, color: def.color,
                 files: resolveFiles(def), detectionPath: hit, notes: def.notes
             )
-        }
+        }.compactMap { $0 }
     }
 
     /// Turns `def.localSources` into absolute, project-rooted `ConfigSource`s
@@ -205,7 +207,8 @@ enum AgentRegistry {
     /// `folders` reuses `DiscoveryTree.projectFolders` results already
     /// computed by the caller, keyed by scan root.
     static func detectLocal(projectRoot: String, submodules: SubmoduleDiscovery.Result? = nil,
-                            folders: [String: DiscoveryTree.Result] = [:]) -> [(def: AgentDefinition, agent: Agent)] {
+                            folders: [String: DiscoveryTree.Result] = [:],
+                            definitions: [AgentDefinition] = definitions) -> [(def: AgentDefinition, agent: Agent)] {
         var scanRoots: [(submodulePath: String?, absRoot: String, label: String)] =
             [(nil, projectRoot, URL(fileURLWithPath: projectRoot).lastPathComponent)]
         for rel in (submodules ?? SubmoduleDiscovery.scan(root: projectRoot)).paths {

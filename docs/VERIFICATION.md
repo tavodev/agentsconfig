@@ -49,6 +49,57 @@ Publication review and decisions are tracked in
 [#5](https://github.com/tavodev/agentsconfig/issues/5). Raw logs, temporary paths
 and session inventories are not part of the documentation shipped to readers.
 
+## Performance work after 0.3.1
+
+On 2026-12-16 the scan, rescan and render changes for
+[#34](https://github.com/tavodev/agentsconfig/issues/34)–[#36](https://github.com/tavodev/agentsconfig/issues/36)
+were measured on macOS 26.7.3 and Xcode 26.1.1 (17B100), Apple Silicon, against
+`5d8739a` as the baseline. Both builds used the Debug configuration with
+`SWIFT_OPTIMIZATION_LEVEL=-O` and whole-module compilation. Hostless tests:
+427 tests in 42 suites passed (the two opt-in benchmark tests are skipped). The
+multiprocess history probe passed in plaintext and encrypted modes (four
+writers, 121 unique readable versions each), the Release configuration built
+without signing and without concurrency warnings, and `AgentsConfigUI` passed
+`build-for-testing`. The graphical suite was compiled, not executed.
+
+App launch on a real home (Claude Code, Codex, Gemini CLI, OpenCode, Orca
+profiles, two registered projects), warm launches, from the `scan`/`apply`
+entries of the `com.tavodev.agentsconfig` log:
+
+| Measure | Baseline | After |
+| --- | --- | --- |
+| Launch until the scan is published (medians of 3 runs of 5–7 launches) | 724–1036 ms | 445–455 ms |
+| Background scan | ≈ 330 ms | ≈ 200 ms |
+| `apply` on the main thread | ≈ 236 ms | ≈ 18 ms |
+
+The baseline was bimodal: its scan started after the main actor was free,
+either ≈ 120 ms or ≈ 430 ms after launch. The scan now starts right away. The
+remaining launch time is mostly the first SwiftUI/AppKit window layout.
+`ScanBenchmarkTests` over a fictitious home with 612 tracked files and three
+projects of 300 folders each, median of 5–30 runs:
+
+| Operation | Baseline | After |
+| --- | --- | --- |
+| First launch, `apply` on the main thread (510 new baselines) | 613 ms | 39 ms |
+| Full refresh, background scan + apply | 199 ms | 112 ms |
+| Agent rescan after a skills-folder event | 75 ms | 43 ms |
+| Re-check of 150 unchanged files | 27 ms | 12 ms |
+| 50 temporary-file events in `~/.codex` | 81 ms | 1.5 ms |
+| Sidebar render (divergences, global + one project) | 33 ms | < 0.01 ms (memoized) |
+| MCP matrix render | 2.9 ms | 0.05 ms |
+
+Per-keystroke and selection-change UI costs were not measured; that remains
+open in #35.
+
+```bash
+xcodegen generate
+TEST_RUNNER_AGENTSCONFIG_BENCH=1 xcodebuild -project AgentsConfig.xcodeproj \
+  -scheme AgentsConfig -configuration Debug -destination 'platform=macOS' \
+  -onlyUsePackageVersionsFromResolvedFile test \
+  -only-testing:AgentsConfigTests/AgentsConfigTestSuite/ScanBenchmarkTests \
+  SWIFT_OPTIMIZATION_LEVEL=-O SWIFT_COMPILATION_MODE=wholemodule | grep BENCH
+```
+
 ## Release 0.3.1
 
 On 2026-12-07 the 0.3.1 / build 6 candidate (`2009eea`) was verified on macOS

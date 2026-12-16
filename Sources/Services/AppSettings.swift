@@ -13,10 +13,12 @@ enum AppSettings {
     }()
 
     /// UI verification opts into both a scratch home and a dedicated suite.
-    static var isIsolatedRun: Bool {
-        ProcessInfo.processInfo.environment["AGENTSCONFIG_HOME"] != nil
-            && ProcessInfo.processInfo.environment["AGENTSCONFIG_DEFAULTS_SUITE"] != nil
-    }
+    /// Computed once: `ProcessInfo.environment` rebuilds the whole dictionary
+    /// on every access, and Orca path checks read this once per tracked file.
+    static let isIsolatedRun: Bool = {
+        let environment = ProcessInfo.processInfo.environment
+        return environment["AGENTSCONFIG_HOME"] != nil && environment["AGENTSCONFIG_DEFAULTS_SUITE"] != nil
+    }()
 
     static var watchDebounce: TimeInterval {
         let v = defaults.double(forKey: "watchDebounce")

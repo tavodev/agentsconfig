@@ -4,6 +4,7 @@
 
 - Refreshed the bilingual settings catalog for Claude Code, Codex, Gemini CLI and OpenCode. Claude Code's removed `subagentStatusLine` still has help for existing files.
 - Added Antigravity CLI settings, keybindings and skill sources, Antigravity hooks and workspace MCP, and read-only inventory for Copilot CLI hook files and Devin Local settings, MCP and hooks.
+- Faster startup and a main thread that stays free: the app shows your configuration about twice as fast (≈ 0.7–1 s → ≈ 0.45 s from launch on a home with several agents, Orca profiles and two projects). Lint, history reads and first-version snapshots now run in the background scan, in parallel, instead of on the main thread (publishing a scan: ≈ 235 ms → ≈ 18 ms; first launch with 500 new files: ≈ 610 ms → ≈ 40 ms), and the scan starts right away instead of waiting for the window to lay out. Temporary files that agents write into folders such as `~/.codex` no longer rescan that agent, the sidebar and the MCP matrix no longer recompute divergences or filter every MCP source on each render, and unchanged files are no longer read and parsed twice when their folder changes.
 
 ## 0.3.1 — 2026-12-07
 

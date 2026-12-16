@@ -4,20 +4,20 @@ import Foundation
 /// Context includes every ancestor, so credentials.value and tokens[0] are
 /// protected. Arbitrary secrets without a recognizable context are not detectable.
 @MainActor enum Secrets {
-    private static let keyToken =
+    private nonisolated static let keyToken =
         #"api[-_.]?key|access[-_.]?key|secret|token|password|passwd|"# +
         #"credential|private[-_. ]?key|tls\.key\b|client[-_.]?secret|bearer|authorization|refresh[-_.]?token"#
-    static let maskedValue = "••••••••"
+    nonisolated static let maskedValue = "••••••••"
 
     // Compiled once: `range(of:options: .regularExpression)` recompiled the pattern on every key.
-    private static let secretKeyExpression = try! NSRegularExpression(pattern: #"(?i)(?:"# + keyToken + ")")
-    private static let urlExpression = try! NSRegularExpression(pattern: #"[A-Za-z][A-Za-z0-9+.-]*://[^\s<>\"']+"#)
+    private nonisolated static let secretKeyExpression = try! NSRegularExpression(pattern: #"(?i)(?:"# + keyToken + ")")
+    private nonisolated static let urlExpression = try! NSRegularExpression(pattern: #"[A-Za-z][A-Za-z0-9+.-]*://[^\s<>\"']+"#)
 
-    static func isSecretKey(_ key: String) -> Bool {
+    nonisolated static func isSecretKey(_ key: String) -> Bool {
         secretKeyExpression.firstMatch(in: key, range: NSRange(key.startIndex..., in: key)) != nil
     }
 
-    static func isSensitive(_ value: Any, path: String) -> Bool {
+    nonisolated static func isSensitive(_ value: Any, path: String) -> Bool {
         if isSecretKey(path) { return true }
         let parts = path.lowercased().split(whereSeparator: { ".[]".contains($0) })
         // Arguments can contain positional credentials, including an empty
@@ -57,7 +57,7 @@ import Foundation
         return value
     }
 
-    static func displayText(_ text: String, path: String = "", masking: Bool = AppSettings.maskSecrets) -> String {
+    nonisolated static func displayText(_ text: String, path: String = "", masking: Bool = AppSettings.maskSecrets) -> String {
         masking && isSensitive(text, path: path) ? maskedValue : text
     }
 
@@ -91,7 +91,7 @@ import Foundation
         }
     }
 
-    static func maskLine(_ line: String) -> String {
+    nonisolated static func maskLine(_ line: String) -> String {
         displayText(line, masking: true)
     }
 

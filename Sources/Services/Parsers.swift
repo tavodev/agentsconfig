@@ -39,7 +39,7 @@ import TOMLKit
         return (result.tree, localizedError(result.error))
     }
 
-    static func localizedError(_ error: String?) -> String? {
+    nonisolated static func localizedError(_ error: String?) -> String? {
         guard let error else { return nil }
         for prefix in ["Invalid JSON: ", "Invalid TOML: "] where error.hasPrefix(prefix) {
             return L(prefix + "%@", String(error.dropFirst(prefix.count)))

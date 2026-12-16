@@ -20,7 +20,7 @@ enum LintRule: String, CaseIterable {
 /// - security-audit rules (see `LintRule`): overly broad permissions,
 ///   dangerously permissive modes, risky hooks, unpinned MCP servers and
 ///   literal secrets — each silenceable per file via `mutedRuleIDs`.
-@MainActor enum Linter {
+enum Linter {
 
     static func lint(path: String, text: String, tree: Any?, parseError: String?,
                      format: ConfigFormat, mutedRuleIDs: Set<String> = []) -> (issues: [FileIssue], managed: [ManagedBlock]) {
@@ -65,7 +65,7 @@ enum LintRule: String, CaseIterable {
 
         // --- orphan orca references in plain text (TOML hook strings etc.)
         if format == .toml || format == .json || format == .jsonc {
-            if text.contains("/.orca/") {
+            if containsBytes(text, "/.orca/") {
                 if !FileManager.default.fileExists(atPath: AppPaths.home + "/.orca") {
                     issues.append(.init(
                         severity: .warning,
@@ -77,7 +77,7 @@ enum LintRule: String, CaseIterable {
 
         // --- empty instruction files
         if (format == .markdown || format == .text) &&
-            text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            !text.unicodeScalars.contains(where: { !CharacterSet.whitespacesAndNewlines.contains($0) }) {
             issues.append(.init(severity: .info, message: L("Empty file.")))
         }
 
@@ -219,14 +219,59 @@ enum LintRule: String, CaseIterable {
         }
     }
 
+    /// Whether `lint` consults the disk for this document: hook targets that
+    /// may be missing, `~/.orca`, or an Orca Codex settings baseline. Such a
+    /// result can change without the document changing.
+    static func dependsOnDisk(path: String, text: String, tree: Any?, format: ConfigFormat) -> Bool {
+        if let dict = tree as? [String: Any], collectHookCommands(dict).contains(where: { !referencedPaths(in: $0).isEmpty }) {
+            return true
+        }
+        if [.toml, .json, .jsonc].contains(format), containsBytes(text, "/.orca/") { return true }
+        if let home = OrcaIntegration.home(containing: path), home.kind == .codex { return true }
+        return false
+    }
+
+    /// UTF-8 substring search. `String.contains(_:)` compares `Character`s
+    /// and dominated lint time on large state files.
+    static func containsBytes(_ text: String, _ needle: String) -> Bool {
+        var text = text, needle = needle
+        return text.withUTF8 { haystack in
+            needle.withUTF8 { pattern in
+                guard !pattern.isEmpty else { return true }
+                guard haystack.count >= pattern.count else { return false }
+                return memmem(haystack.baseAddress!, haystack.count, pattern.baseAddress!, pattern.count) != nil
+            }
+        }
+    }
+
+    // MARK: - compiled patterns
+    // Compiled once: building an `NSRegularExpression` per call dominated
+    // lint time. Matching with a shared instance is thread-safe.
+
+    private static let managedMarkerExpression =
+        try! NSRegularExpression(pattern: #">>>\s*([A-Za-z0-9_-]*managed[A-Za-z0-9_-]*)"#)
+    private static let absolutePathExpression =
+        try! NSRegularExpression(pattern: #"(?<![\w.-])/(?:[A-Za-z0-9._~@-]+/)+[A-Za-z0-9._~@-]*"#)
+    private static let urlSchemeExpression =
+        try! NSRegularExpression(pattern: #"(?i)\b([a-z][a-z0-9+.-]*)://[^\s"'`]*"#)
+    private static let unrestrictedShellExpression =
+        try! NSRegularExpression(pattern: #"^(Bash|PowerShell)(\((\*|:\*)\))?$"#)
+    private static let downloadExecuteExpression =
+        try! NSRegularExpression(pattern: #"(?i)\b(curl|wget)\b[^\n|]*\|\s*(sudo\s+)?(sh|bash|zsh|python[0-9.]*|perl)\b"#)
+    /// `${VAR}` anywhere, a bare `$VAR`, or a scheme reference (`env://…`).
+    private static let secretReferenceExpressions = [
+        #"\$\{[^}]+\}"#, #"^\$[A-Za-z_][A-Za-z0-9_]*$"#, #"(?i)^(env|file|keychain|op|vault|secretref):/?/?\S+"#,
+    ].map { try! NSRegularExpression(pattern: $0) }
+
     // MARK: - managed markers
 
     private static func scanManagedMarkers(text: String,
                                            into managed: inout [ManagedBlock],
                                            issues: inout [FileIssue]) {
-        // pattern: ">>> <name>-managed-*" or "# >>> orca-managed-kimi-hooks"
-        let pattern = #">>>\s*([A-Za-z0-9_-]*managed[A-Za-z0-9_-]*)"# 
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return }
+        // pattern: ">>> <name>-managed-*" or "# >>> orca-managed-kimi-hooks".
+        // Every match contains ">>>": skip the regex pass over large files without one.
+        guard containsBytes(text, ">>>") else { return }
+        let regex = managedMarkerExpression
         let ns = text as NSString
         for m in regex.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
             let tag = ns.substring(with: m.range(at: 1))
@@ -268,10 +313,9 @@ enum LintRule: String, CaseIterable {
     /// remote URL (`https://host/scripts/x.sh`) are not local files and are
     /// skipped; a `file://` URL keeps its path as a local reference.
     static func referencedPaths(in command: String) -> [String] {
-        let pattern = #"(?<![\w.-])/(?:[A-Za-z0-9._~@-]+/)+[A-Za-z0-9._~@-]*"#
-        guard let regex = try? NSRegularExpression(pattern: pattern),
-              let urlRegex = try? NSRegularExpression(pattern: #"(?i)\b([a-z][a-z0-9+.-]*)://[^\s"'`]*"#)
-        else { return [] }
+        // Every match starts with "/".
+        guard command.utf8.contains(UInt8(ascii: "/")) else { return [] }
+        let regex = absolutePathExpression, urlRegex = urlSchemeExpression
         let ns = command as NSString
         let full = NSRange(location: 0, length: ns.length)
         let remoteURLs = urlRegex.matches(in: command, range: full)
@@ -325,7 +369,7 @@ enum LintRule: String, CaseIterable {
     /// every invocation.
     private static func broadPermissionIssues(_ dict: [String: Any], kind: ConfigFileContext.SettingsKind?) -> [FileIssue] {
         var issues: [FileIssue] = []
-        guard let unrestricted = try? NSRegularExpression(pattern: #"^(Bash|PowerShell)(\((\*|:\*)\))?$"#) else { return issues }
+        let unrestricted = unrestrictedShellExpression
         func isUnrestricted(_ s: String) -> Bool {
             unrestricted.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)) != nil
         }
@@ -455,8 +499,7 @@ enum LintRule: String, CaseIterable {
         guard !commands.isEmpty else { return [] }
         var issues: [FileIssue] = []
         let allowedRoots = [configRoot(for: path), AppPaths.home]
-        guard let downloadExec = try? NSRegularExpression(
-            pattern: #"(?i)\b(curl|wget)\b[^\n|]*\|\s*(sudo\s+)?(sh|bash|zsh|python[0-9.]*|perl)\b"#) else { return issues }
+        let downloadExec = downloadExecuteExpression
         var flaggedOutside = Set<String>()
         for cmd in commands {
             if downloadExec.firstMatch(in: cmd, range: NSRange(cmd.startIndex..., in: cmd)) != nil {
@@ -497,10 +540,8 @@ enum LintRule: String, CaseIterable {
         var seen = Set<String>()
         func isReference(_ value: String) -> Bool {
             if value.isEmpty { return true }
-            if value.range(of: #"\$\{[^}]+\}"#, options: .regularExpression) != nil { return true }
-            if value.range(of: #"^\$[A-Za-z_][A-Za-z0-9_]*$"#, options: .regularExpression) != nil { return true }
-            if value.range(of: #"(?i)^(env|file|keychain|op|vault|secretref):/?/?\S+"#, options: .regularExpression) != nil { return true }
-            return false
+            let range = NSRange(value.startIndex..., in: value)
+            return secretReferenceExpressions.contains { $0.firstMatch(in: value, range: range) != nil }
         }
         func flag(_ value: String, path: String) {
             guard !isReference(value), !seen.contains(path) else { return }

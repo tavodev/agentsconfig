@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// In-app language. English is the source of truth in code; Spanish lives
 /// in the `es` table below. `Loc.shared.lang` is @Observable, so every
@@ -15,12 +16,31 @@ final class Loc {
     static let shared = Loc()
 
     var lang: AppLanguage {
-        didSet { AppSettings.defaults.set(lang.rawValue, forKey: "appLanguage") }
+        didSet {
+            AppSettings.defaults.set(lang.rawValue, forKey: "appLanguage")
+            let value = lang
+            Self.currentLanguage.withLock { $0 = value }
+        }
     }
 
     private init() {
         lang = AppLanguage(rawValue:
             AppSettings.defaults.string(forKey: "appLanguage") ?? "en") ?? .en
+        let value = lang
+        Self.currentLanguage.withLock { $0 = value }
+    }
+
+    /// Mirror of `lang` for work off the main actor (lint during a background
+    /// scan). Views keep reading the observable `lang` so they re-render on switch.
+    nonisolated private static let currentLanguage = OSAllocatedUnfairLock(
+        initialState: AppLanguage(rawValue: AppSettings.defaults.string(forKey: "appLanguage") ?? "en") ?? .en)
+
+    /// Language `L(...)` uses off the main thread.
+    nonisolated static var backgroundLanguage: AppLanguage { currentLanguage.withLock { $0 } }
+
+    nonisolated static func translate(_ en: String) -> String {
+        guard currentLanguage.withLock({ $0 }) == .es, let s = es[en] else { return en }
+        return s
     }
 
     func t(_ en: String) -> String {
@@ -33,11 +53,11 @@ final class Loc {
     }
 
     /// Spanish text for an English key, regardless of the current language.
-    static func esTranslation(_ en: String) -> String? { es[en] }
+    nonisolated static func esTranslation(_ en: String) -> String? { es[en] }
 
     // MARK: - Spanish translations (key = English source string)
 
-    private static let es: [String: String] = [
+    nonisolated private static let es: [String: String] = [
         "A project may disable remote control, but cannot enable it with this key.": "Un proyecto puede desactivar el control remoto, pero no activarlo con esta clave.",
         "A restrictive value from another scope remains in force.": "Sigue vigente un valor restrictivo de otra capa.",
         "Activation requires project trust.": "Para activarse requiere que el proyecto sea de confianza.",
@@ -894,9 +914,12 @@ final class Loc {
 }
 
 /// Shorthand used everywhere: `Text(L("Save"))`, `L("%d files watched", n)`.
-@MainActor
-@inline(__always) func L(_ en: String) -> String { Loc.shared.t(en) }
-@MainActor
+/// On the main thread it reads the observable `Loc.shared.lang`, so views
+/// re-render on switch; elsewhere (background lint) it reads the mirror.
+@inline(__always) func L(_ en: String) -> String {
+    if Thread.isMainThread { return MainActor.assumeIsolated { Loc.shared.t(en) } }
+    return Loc.translate(en)
+}
 @inline(__always) func L(_ en: String, _ args: CVarArg...) -> String {
-    Loc.shared.t(en, args)
+    String(format: L(en), arguments: args)
 }
