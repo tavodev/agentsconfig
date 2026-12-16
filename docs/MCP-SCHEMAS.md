@@ -17,10 +17,12 @@ Codex/OpenCode support an `enabled` boolean. A disabled server cannot be copied 
 
 Timeouts are not interchangeable: Gemini documents request milliseconds, OpenCode tool discovery milliseconds, Codex separate startup/tool seconds. Cross-agent conversion rejects these and all other fields without an established mapping instead of dropping them or claiming raw-key compatibility. It also rejects environment interpolation whose syntax/semantics could change across clients. Same-dialect copies preserve extra fields.
 
-Automatic MCP edits target **Gemini CLI**. Antigravity IDE files are inspected
-separately; no shared schema or migration is assumed. Unsupported source dialects
-require manual Source editing. Local project MCP sources appear in the comparator
-but are not copy/add destinations.
+Automatic MCP edits target **Gemini CLI**. Antigravity's user
+`~/.gemini/config/mcp_config.json`, workspace `.agents/mcp_config.json` and
+legacy IDE files are separate sources. The workspace file is read-only in
+AgentsConfig. Unsupported source dialects require manual Source editing. Local
+project MCP sources appear in the comparator but are not copy/add destinations.
+See [Antigravity MCP](https://antigravity.google/docs/mcp/).
 
 Read-only inventory clients are never add/copy destinations; their servers
 appear in the comparator only (decision recorded on 2026-10-16, issue #23):
@@ -29,10 +31,10 @@ appear in the comparator only (decision recorded on 2026-10-16, issue #23):
 | --- | --- | --- |
 | Cursor | `~/.cursor/mcp.json`, `.cursor/mcp.json` | Inventory only; remote transport and interpolation rules are not modelled. |
 | Copilot CLI | `~/.copilot/mcp-config.json`, `.mcp.json`, `.github/mcp.json`, plugin `mcp.json` | Inventory only; IDE/cloud policies are not observed. |
-| Windsurf / Devin Desktop | `~/.config/devin/mcp_config.json`, `~/.codeium/mcp_config.json`, legacy `~/.codeium/windsurf/mcp_config.json` | Official pages disagree on the loaded file; `${env:}`/`${file:}` interpolation and team allowlists have no mapping. |
+| Windsurf / Devin Desktop | `~/.config/devin/mcp_config.json`, `.devin/mcp_config.json`, `.devin/mcp_config.local.json`, and historical `~/.codeium/` locations | Inventory for Devin Local and older installs. Interpolation, team allowlists and effective session precedence have no mapping. |
 | Claude Desktop | `~/Library/Application Support/Claude/claude_desktop_config.json` | Remote connectors and extensions live in the app; the file needs an app restart and holds secrets in `env`. |
 
-Sources: [Cursor MCP](https://cursor.com/docs/context/mcp), [Copilot CLI configuration directory](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-config-dir-reference), [Devin Desktop MCP](https://docs.devin.ai/desktop/cascade/mcp), [Devin Desktop FAQ](https://docs.devin.ai/desktop/devin-desktop-faq), [Claude Desktop local servers](https://modelcontextprotocol.io/docs/develop/connect-local-servers).
+Sources: [Cursor MCP](https://cursor.com/docs/context/mcp), [Copilot CLI configuration directory](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-config-dir-reference), [Devin Local MCP](https://docs.devin.ai/desktop/devin-local/customizations#mcp-servers), [Devin Desktop FAQ](https://docs.devin.ai/desktop/devin-desktop-faq), [Claude Desktop local servers](https://modelcontextprotocol.io/docs/develop/connect-local-servers).
 
 ## Static checks
 

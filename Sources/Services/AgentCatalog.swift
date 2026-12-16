@@ -51,10 +51,20 @@ enum AgentCatalog {
         gemini.notes = "Gemini CLI configuration found on disk. Extension and policy activation is not verified."
         var antigravity = oldGemini
         antigravity.name = "Antigravity"
-        antigravity.detectionPaths = ["~/.gemini/config", "~/.gemini/antigravity", "~/Library/Application Support/Antigravity"]
+        antigravity.detectionPaths = ["~/.gemini/config", "~/.gemini/antigravity", "~/.gemini/antigravity-cli",
+                                      "~/Library/Application Support/Antigravity"]
         antigravity.sources = oldGemini.sources.filter { !["~/.gemini/settings.json", "~/.gemini/trustedFolders.json"].contains($0.path) }
-        antigravity.sources += [tree("~/.gemini/config/workflows", "*.md", .other)]
-        antigravity.localSources = [file("GEMINI.md", .instructions), tree(".agents/rules", "*.md", .instructions),
+        antigravity.sources += [
+            .init(path: "~/.gemini/antigravity-cli/settings.json", role: .settings, excludeFromHistory: true,
+                  note: "Antigravity CLI preferences — may contain proxy credentials"),
+            file("~/.gemini/antigravity-cli/keybindings.json", .settings),
+            file("~/.gemini/AGENTS.md", .instructions), file("~/.gemini/config/hooks.json", .hooks),
+            tree("~/.gemini/config/rules", "*.md", .instructions), tree("~/.gemini/config/workflows", "*.md", .other),
+            .init(path: "~/.gemini/antigravity-cli/skills", isDirectory: true, glob: "*/SKILL.md", role: .skills),
+            .init(path: "~/.gemini/skills", isDirectory: true, glob: "*/SKILL.md", role: .skills)]
+        antigravity.localSources = [file("AGENTS.md", .instructions), file("GEMINI.md", .instructions),
+            file(".agents/hooks.json", .hooks), file(".agents/mcp_config.json", .mcp, readOnly: true),
+            tree(".agents/rules", "*.md", .instructions),
             tree(".agent/rules", "*.md", .instructions), tree(".agents/workflows", "*.md", .other),
             tree(".agent/workflows", "*.md", .other),
             .init(path: ".agents/skills", isDirectory: true, glob: "*/SKILL.md", role: .skills)]
@@ -87,22 +97,25 @@ enum AgentCatalog {
                 .init(path: "~/.copilot/providers.json", role: .settings, excludeFromHistory: true, readOnly: true),
                 file("~/.copilot/mcp-config.json", .mcp, readOnly: true), file("~/.copilot/permissions-config.json", .permissions, readOnly: true),
                 file("~/.copilot/copilot-instructions.md", .instructions, readOnly: true), tree("~/.copilot/instructions", "*.instructions.md", .instructions, readOnly: true),
+                .init(path: "~/.copilot/hooks", isDirectory: true, glob: "*.json", role: .hooks, readOnly: true),
                 tree("~/.copilot/skills", "SKILL.md", .skills, readOnly: true), tree("~/.copilot/agents", "*.agent.md", .agents, readOnly: true),
                 tree("~/.copilot/installed-plugins", "SKILL.md", .skills, readOnly: true), tree("~/.copilot/installed-plugins", "mcp.json", .mcp, readOnly: true)],
             localSources: [file(".github/copilot-instructions.md", .instructions, readOnly: true),
                 tree(".github/instructions", "*.instructions.md", .instructions, readOnly: true), tree(".github/agents", "*.agent.md", .agents, readOnly: true),
+                .init(path: ".github/hooks", isDirectory: true, glob: "*.json", role: .hooks, readOnly: true),
                 tree(".github/skills", "SKILL.md", .skills, readOnly: true), file(".mcp.json", .mcp, readOnly: true),
                 file(".github/mcp.json", .mcp, readOnly: true), file("AGENTS.md", .instructions, readOnly: true),
                 file("CLAUDE.md", .instructions, readOnly: true), file("GEMINI.md", .instructions, readOnly: true)],
             notes: "Copilot CLI read-only inventory. IDE/cloud Copilot policies and runtime permission decisions are not inferred."))
         // Windsurf was renamed Devin Desktop (2026-06). It prefers `.devin/`
         // and falls back to `.windsurf/`; `~/.codeium/` keeps its layout. The
-        // official pages disagree on the MCP file, so every documented
-        // location is inventoried and none is assumed to be the loaded one.
+        // Current Devin Local and historical Cascade paths are inventoried
+        // without picking a file for the active session.
         definitions.append(AgentDefinition(id: "windsurf", name: "Windsurf / Devin Desktop", symbol: "wind", color: .teal,
             detectionPaths: ["~/.codeium/windsurf", "~/.config/devin"],
             sources: [file("~/.codeium/windsurf/memories/global_rules.md", .instructions, readOnly: true),
-                .init(path: "~/.config/devin/mcp_config.json", role: .mcp, readOnly: true, note: "MCP config documented for Devin Desktop"),
+                .init(path: "~/.config/devin/config.json", format: .jsonc, role: .settings, readOnly: true),
+                .init(path: "~/.config/devin/mcp_config.json", format: .jsonc, role: .mcp, readOnly: true, note: "MCP config documented for Devin Local"),
                 .init(path: "~/.codeium/mcp_config.json", role: .mcp, readOnly: true, note: "MCP config documented in the Devin Desktop FAQ"),
                 .init(path: "~/.codeium/windsurf/mcp_config.json", role: .mcp, readOnly: true, note: "Legacy Windsurf MCP config"),
                 file("~/.codeium/windsurf/hooks.json", .hooks, readOnly: true),
@@ -113,13 +126,18 @@ enum AgentCatalog {
             localSources: [tree(".devin/rules", "*.md", .instructions, readOnly: true), tree(".windsurf/rules", "*.md", .instructions, readOnly: true),
                 .init(path: ".windsurfrules", format: .markdown, role: .instructions, readOnly: true, note: "Legacy single-file rules"),
                 file("AGENTS.md", .instructions, readOnly: true),
+                .init(path: ".devin/config.json", format: .jsonc, role: .settings, readOnly: true),
+                .init(path: ".devin/config.local.json", format: .jsonc, role: .settings, excludeFromHistory: true, readOnly: true),
+                .init(path: ".devin/mcp_config.json", format: .jsonc, role: .mcp, readOnly: true),
+                .init(path: ".devin/mcp_config.local.json", format: .jsonc, role: .mcp, excludeFromHistory: true, readOnly: true),
+                .init(path: ".devin/hooks.v1.json", format: .jsonc, role: .hooks, readOnly: true),
                 file(".devin/hooks.json", .hooks, readOnly: true),
                 .init(path: ".windsurf/hooks.json", role: .hooks, readOnly: true, note: "Legacy — used only when .devin/hooks.json is absent or empty"),
                 tree(".devin/workflows", "*.md", .other, readOnly: true), tree(".windsurf/workflows", "*.md", .other, readOnly: true),
                 .init(path: ".devin/skills", isDirectory: true, glob: "*/SKILL.md", role: .skills, readOnly: true),
                 .init(path: ".windsurf/skills", isDirectory: true, glob: "*/SKILL.md", role: .skills, readOnly: true),
                 .init(path: ".agents/skills", isDirectory: true, glob: "*/SKILL.md", role: .skills, readOnly: true)],
-            notes: "Read-only inventory. Not an MCP destination: the documented MCP file location differs between official pages. Rule activation triggers, team allowlists and Claude Code config reading are not observed."))
+            notes: "Read-only inventory of Devin Local and legacy Windsurf sources. Rule activation, team allowlists and session loading are not observed."))
         definitions.append(AgentDefinition(id: "claude-desktop", name: "Claude Desktop", symbol: "macwindow", color: Color(red: 0.82, green: 0.51, blue: 0.35),
             detectionPaths: ["~/Library/Application Support/Claude/claude_desktop_config.json"],
             sources: [.init(path: "~/Library/Application Support/Claude/claude_desktop_config.json", role: .mcp,

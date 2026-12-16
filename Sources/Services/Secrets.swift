@@ -6,7 +6,7 @@ import Foundation
 @MainActor enum Secrets {
     private static let keyToken =
         #"api[-_.]?key|access[-_.]?key|secret|token|password|passwd|"# +
-        #"credential|private[-_.]?key|client[-_.]?secret|bearer|authorization|refresh[-_.]?token"#
+        #"credential|private[-_. ]?key|tls\.key\b|client[-_.]?secret|bearer|authorization|refresh[-_.]?token"#
     static let maskedValue = "••••••••"
 
     // Compiled once: `range(of:options: .regularExpression)` recompiled the pattern on every key.

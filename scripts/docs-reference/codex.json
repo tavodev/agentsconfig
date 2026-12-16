@@ -450,6 +450,25 @@
     ],
     "topic": "apps"
   },
+  "apps.<id>.tools.<tool>.approvals_reviewer": {
+    "custom": false,
+    "default": null,
+    "deprecated": false,
+    "en": "Choose who reviews approval prompts for this tool. Overrides the app's reviewer, subject to managed requirements.",
+    "es": "Elige quién revisa las solicitudes de aprobación de esta herramienta. Tiene prioridad sobre el ajuste de la app y está sujeto a los requisitos administrados.",
+    "kind": "string",
+    "max": null,
+    "min": null,
+    "options": [
+      "user",
+      "auto_review"
+    ],
+    "scopes": [
+      "user",
+      "project"
+    ],
+    "topic": "apps"
+  },
   "apps.<id>.tools.<tool>.enabled": {
     "custom": true,
     "default": null,
@@ -554,28 +573,12 @@
     ],
     "topic": "apps"
   },
-  "auto_review.extra_policy": {
-    "custom": true,
-    "default": null,
-    "deprecated": false,
-    "en": "Additional local Markdown policy for automatic review, included alongside the main policy. Managed `guardian_extra_policy` takes precedence. Blank values are ignored.",
-    "es": "Política local adicional en Markdown para la revisión automática, incluida junto con la política principal. `guardian_extra_policy` administrado tiene prioridad. Los valores en blanco se ignoran.",
-    "kind": "string",
-    "max": null,
-    "min": null,
-    "options": [],
-    "scopes": [
-      "user",
-      "project"
-    ],
-    "topic": "auto_review"
-  },
   "auto_review.policy": {
     "custom": true,
     "default": null,
     "deprecated": false,
-    "en": "Local Markdown policy instructions for automatic review. Managed `guardian_policy_config` takes precedence. Blank values are ignored.",
-    "es": "Instrucciones de política locales en Markdown para la revisión automática. `guardian_policy_config` administrado tiene prioridad. Los valores en blanco se ignoran.",
+    "en": "Markdown text that replaces the default Auto-review policy. Managed `guardian_policy_config` takes precedence. Blank values are ignored.",
+    "es": "Texto Markdown que sustituye la política predeterminada de revisión automática. El ajuste administrado `guardian_policy_config` tiene prioridad. Los valores en blanco se ignoran.",
     "kind": "string",
     "max": null,
     "min": null,
@@ -1109,6 +1112,22 @@
     ],
     "topic": "features"
   },
+  "features.gateway_setup_wizard": {
+    "custom": true,
+    "default": "false",
+    "deprecated": false,
+    "en": "Offer custom gateway setup during CLI sign-in when the user can choose a provider. Defaults to `false`. See Connect to a gateway.",
+    "es": "Ofrece configurar un gateway personalizado al iniciar sesión en el CLI si el usuario puede elegir un proveedor. El valor predeterminado es `false`.",
+    "kind": "bool",
+    "max": null,
+    "min": null,
+    "options": [],
+    "scopes": [
+      "user",
+      "project"
+    ],
+    "topic": "features"
+  },
   "features.goals": {
     "custom": true,
     "default": null,
@@ -1131,6 +1150,22 @@
     "deprecated": false,
     "en": "Enable lifecycle hooks loaded from `hooks.json` or inline `[hooks]` config. `features.codex_hooks` is a deprecated alias.",
     "es": "Habilita los hooks de ciclo de vida cargados desde `hooks.json` o desde la configuración `[hooks]` en línea. `features.codex_hooks` es un alias obsoleto.",
+    "kind": "bool",
+    "max": null,
+    "min": null,
+    "options": [],
+    "scopes": [
+      "user",
+      "project"
+    ],
+    "topic": "features"
+  },
+  "features.mcp_lazy_stdio_startup": {
+    "custom": true,
+    "default": "true",
+    "deprecated": false,
+    "en": "Start eligible stdio MCP servers on the first tool call when their tool list is cached. Defaults to `true`. Set to `false` to start them when the thread starts.",
+    "es": "Inicia los servidores MCP stdio compatibles en la primera llamada a una herramienta si se dispone de su catálogo en caché. El valor predeterminado es `true`. Usa `false` para iniciarlos al abrir el hilo.",
     "kind": "bool",
     "max": null,
     "min": null,
@@ -2340,8 +2375,8 @@
     "custom": false,
     "default": null,
     "deprecated": false,
-    "en": "Use a live connection to establish startup readiness (`connection`, the default), or let a valid cached tool catalog satisfy startup while the connection opens (`catalog`). Calling a tool still requires a live connection.",
-    "es": "Usa una conexión activa para establecer que el inicio está listo (`connection`, el valor por defecto), o deja que un catálogo de herramientas en caché válido satisfaga el inicio mientras se abre la conexión (`catalog`). Llamar a una herramienta sigue requiriendo una conexión activa.",
+    "en": "Use a live connection to establish startup readiness (`connection`, the default) or accept a valid cached tool catalog (`catalog`). Tool calls still require a live connection.",
+    "es": "Considera listo el servidor tras establecer una conexión (`connection`, el valor predeterminado) o al disponer de un catálogo válido en caché (`catalog`). Las llamadas a herramientas requieren una conexión activa.",
     "kind": "string",
     "max": null,
     "min": null,
@@ -3058,6 +3093,36 @@
     ],
     "topic": "model_providers"
   },
+  "model_providers.<id>.gateway_oauth.credential_export": {
+    "custom": true,
+    "default": null,
+    "deprecated": false,
+    "en": "Use a command as the gateway credential source. Set `command` to an executable that prints one access token. Optional fields are `args` and `timeout_ms` (default `30000`). Omit the OAuth client ID and endpoint settings when using this table.",
+    "es": "Usa un comando como fuente de credenciales del gateway. En `command`, indica un ejecutable que devuelva un token de acceso. `args` y `timeout_ms` son opcionales. El tiempo de espera predeterminado es de `30000` ms. Omite el ID de cliente y los endpoints de OAuth si usas esta tabla.",
+    "kind": "object",
+    "max": null,
+    "min": null,
+    "options": [],
+    "scopes": [
+      "user"
+    ],
+    "topic": "model_providers"
+  },
+  "model_providers.<id>.gateway_oauth.device_authorization_url": {
+    "custom": true,
+    "default": null,
+    "deprecated": false,
+    "en": "Optional device authorization endpoint for signing in to the gateway over SSH or from a terminal without a browser.",
+    "es": "Endpoint opcional de autorización de dispositivos para iniciar sesión en el gateway por SSH o desde una terminal sin navegador.",
+    "kind": "string",
+    "max": null,
+    "min": null,
+    "options": [],
+    "scopes": [
+      "user"
+    ],
+    "topic": "model_providers"
+  },
   "model_providers.<id>.http_headers": {
     "custom": true,
     "default": null,
@@ -3077,8 +3142,8 @@
     "custom": true,
     "default": null,
     "deprecated": false,
-    "en": "Full URL for a Codex-native model catalog. Omit to keep the provider's default model discovery.",
-    "es": "URL completa de un catálogo de modelos nativo de Codex. Omítela para conservar el descubrimiento de modelos por defecto del proveedor.",
+    "en": "Full URL for a Codex-native model catalog. Codex can fetch it with existing gateway OAuth credentials when the URL has the same scheme, host, and port as `base_url`. Omit to keep the provider's default model discovery.",
+    "es": "URL completa de un catálogo nativo de Codex. Puede usar las credenciales OAuth del gateway si el esquema, el host y el puerto coinciden con `base_url`. Omite el valor para usar la detección de modelos del proveedor.",
     "kind": "string",
     "max": null,
     "min": null,
@@ -3644,6 +3709,36 @@
     ],
     "topic": "otel"
   },
+  "otel.headers_helper": {
+    "custom": true,
+    "default": null,
+    "deprecated": false,
+    "en": "Command that returns OTLP/HTTP headers as JSON. Project settings and managed exporters can't use this user setting.",
+    "es": "Comando que devuelve encabezados OTLP/HTTP en JSON. Solo está disponible en la configuración de usuario, fuera de los exportadores administrados.",
+    "kind": "string",
+    "max": null,
+    "min": null,
+    "options": [],
+    "scopes": [
+      "user"
+    ],
+    "topic": "otel"
+  },
+  "otel.headers_helper_refresh_interval_ms": {
+    "custom": true,
+    "default": "1740000",
+    "deprecated": false,
+    "en": "Header helper refresh interval in milliseconds. Defaults to 1740000 (29 minutes).",
+    "es": "Intervalo de actualización de los encabezados, en milisegundos. El valor predeterminado es 1740000 (29 minutos).",
+    "kind": "integer",
+    "max": null,
+    "min": 1.0,
+    "options": [],
+    "scopes": [
+      "user"
+    ],
+    "topic": "otel"
+  },
   "otel.log_agent_responses": {
     "custom": true,
     "default": "false",
@@ -3665,6 +3760,21 @@
     "deprecated": false,
     "en": "Export completed automatic approval reviews to the configured OTLP log exporter. Defaults to `false`. Review rationales can contain sensitive data and are capped at 64 KiB each.",
     "es": "Exporta las revisiones de aprobación automática completadas al exportador de logs OTLP configurado. Por defecto es `false`. Las justificaciones de las revisiones pueden contener datos sensibles y se limitan a 64 KiB cada una.",
+    "kind": "bool",
+    "max": null,
+    "min": null,
+    "options": [],
+    "scopes": [
+      "user"
+    ],
+    "topic": "otel"
+  },
+  "otel.log_sse_deltas": {
+    "custom": true,
+    "default": "true",
+    "deprecated": false,
+    "en": "Log successful server-sent events whose names end in `.delta`. Defaults to `true`. Set to `false` to skip those log entries. Codex still records errors, completion events, and metrics.",
+    "es": "Registra los eventos SSE exitosos cuyo nombre termina en `.delta`. El valor predeterminado es `true`. Con `false` se omiten esas entradas y se siguen registrando los errores, las finalizaciones y las métricas.",
     "kind": "bool",
     "max": null,
     "min": null,
@@ -4877,6 +4987,22 @@
     ],
     "topic": "tui"
   },
+  "tui.collapse_turn_details": {
+    "custom": true,
+    "default": "false",
+    "deprecated": false,
+    "en": "Summarize tool calls and fold completed activity beneath each prompt in the full-screen transcript. Answers stay visible. Defaults to `false`.",
+    "es": "Resume las llamadas a herramientas y pliega la actividad completada bajo cada solicitud en la vista de pantalla completa. Las respuestas siguen visibles. El valor predeterminado es `false`.",
+    "kind": "bool",
+    "max": null,
+    "min": null,
+    "options": [],
+    "scopes": [
+      "user",
+      "project"
+    ],
+    "topic": "tui"
+  },
   "tui.disable_paste_burst": {
     "custom": true,
     "default": null,
@@ -4902,6 +5028,22 @@
     "kind": "string",
     "max": null,
     "min": null,
+    "options": [],
+    "scopes": [
+      "user",
+      "project"
+    ],
+    "topic": "tui"
+  },
+  "tui.max_conversation_width": {
+    "custom": true,
+    "default": null,
+    "deprecated": false,
+    "en": "Maximum width of the conversation and prompt box in terminal columns. If unset, Codex will use the full terminal width. With raw scrollback enabled, inline output still wraps at the terminal width.",
+    "es": "Ancho máximo de la conversación y el cuadro de entrada, en columnas de terminal. Si se omite, Codex usa todo el ancho de la terminal. Con el desplazamiento nativo, la salida en línea sigue ajustándose al ancho de la terminal.",
+    "kind": "integer",
+    "max": 65535.0,
+    "min": 20.0,
     "options": [],
     "scopes": [
       "user",

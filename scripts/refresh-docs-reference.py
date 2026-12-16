@@ -26,7 +26,7 @@ DATA = ROOT / "scripts" / "docs-reference"
 SOURCES = {
     "cref.md": "https://code.claude.com/docs/en/settings-reference.md",
     "cc-schema.json": "https://json.schemastore.org/claude-code-settings.json",
-    "codex.md": "https://developers.openai.com/codex/config-reference.md",
+    "codex.md": "https://learn.chatgpt.com/docs/config-file/config-reference.md",
     "gem-schema.json": "https://raw.githubusercontent.com/google-gemini/gemini-cli/main/schemas/settings.schema.json",
     "oc-schema.json": "https://opencode.ai/config.json",
 }
@@ -60,6 +60,14 @@ def json_literal(text):
         return m.group(1)
     except ValueError:
         return None
+
+
+def documented_scalar_default(text, kind):
+    if kind not in ("bool", "integer", "number"):
+        return None
+    literal = r"true|false" if kind == "bool" else r"-?\d+(?:\.\d+)?"
+    match = re.search(r"\bDefaults to (" + literal + r")(?=$|[\s;)]|[.,](?!\d))", text)
+    return match.group(1) if match else None
 
 
 # MARK: Claude Code
@@ -107,9 +115,12 @@ def claude(src):
         elif lowered.startswith("string") or lowered.startswith("the string"):
             kind = "string"
             options = re.findall(r'`"([^"`]+)"`', type_line)
+            if lowered == "string":
+                block = chunk.split("* **Type**: ", 1)[1].split("\n* ", 1)[0]
+                options = re.findall(r'^  \* `"([^"`]+)"`:', block, re.M)
             exclusive = re.match(r'^(string, one of `|the string `)', type_line) and not re.search(
                 r"\bor (a|an|any|the name|another)\b|such as|custom", type_line)
-            custom = not (options and exclusive)
+            custom = not (options and (exclusive or lowered == "string"))
             if lowered.startswith("string, one uuid") or "array" in lowered:
                 kind = "other"
         elif lowered.startswith(("number", "integer")):
@@ -134,7 +145,7 @@ def claude(src):
         rng = re.search(r"from `(\d+)` to `(\d+)`", type_line)
         if rng:
             lo, hi = float(rng.group(1)), float(rng.group(2))
-        mn = re.search(r"minimum `(\d+)`", type_line)
+        mn = re.search(r"(?:minimum|at least) `(\d+)`", type_line)
         if mn:
             lo = float(mn.group(1))
         scope_name = re.match(r"\[`([^`]+)`\]", scope_line)
@@ -202,6 +213,8 @@ def codex(src):
                         or kind in ("integer", "number") and isinstance(value, (int, float)) and not isinstance(value, bool):
                     default = candidate
                     break
+        if default is None:
+            default = documented_scalar_default(desc, kind)
         rng = re.search(r"\((\d+)[–-](\d+)\)", t)
         lo = 0.0 if "nonnegative" in t else 1.0 if "positive" in t else None
         hi = None
@@ -277,6 +290,8 @@ def from_schema(schema, scopes):
             text = node.get("description") or raw.get("description") if isinstance(raw, dict) else None
             if text and key != "$schema":
                 kind, options, custom, default = describe(node)
+                if default is None:
+                    default = documented_scalar_default(text, kind)
                 out[".".join(path)] = {
                     "en": sentence(text.split("\n\n")[0]),
                     "kind": kind,

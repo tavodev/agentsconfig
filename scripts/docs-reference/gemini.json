@@ -598,7 +598,7 @@
   },
   "admin.mcp.requiredConfig.<name>.trust": {
     "custom": true,
-    "default": null,
+    "default": "true",
     "deprecated": false,
     "en": "Marks the server as trusted. Defaults to true for admin-required servers.",
     "es": "Marca el servidor como de confianza. Por defecto es true para los servidores requeridos por el administrador.",
@@ -3681,6 +3681,23 @@
     "kind": "string",
     "max": null,
     "min": null,
+    "options": [],
+    "scopes": [
+      "user",
+      "project",
+      "managed"
+    ],
+    "topic": "model"
+  },
+  "model.requestTimeoutMs": {
+    "custom": true,
+    "default": "60000",
+    "deprecated": false,
+    "en": "How long to wait, in milliseconds, for the API to start responding before a request is aborted and retried. Defaults to 60000. Raise this if long-thinking requests are timing out.",
+    "es": "Tiempo en milisegundos que se espera el inicio de una respuesta de la API antes de cancelar y reintentar. El valor predeterminado es 60000. Auméntalo si las solicitudes con razonamiento prolongado agotan el tiempo de espera.",
+    "kind": "number",
+    "max": null,
+    "min": 1,
     "options": [],
     "scopes": [
       "user",

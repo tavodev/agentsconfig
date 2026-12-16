@@ -220,9 +220,17 @@ import Foundation
         } else {
             let name = context.agentID == "claude-code" ? "CLAUDE.md" : ["gemini-cli", "antigravity"].contains(context.agentID) ? "GEMINI.md" : "AGENTS.md"
             let geminiNames = configuredStrings(["context", "fileName"])
-            let names = context.agentID == "gemini-cli" && !geminiNames.isEmpty ? geminiNames.filter { !$0.contains("/") && !$0.contains("\\") && $0 != ".." } : [name]
+            let names: [String]
             if context.agentID == "antigravity" {
-                add(AppPaths.expand("~/.gemini/GEMINI.md"), boundary: AppPaths.expand("~/.gemini"))
+                names = ["AGENTS.md", name]
+            } else if context.agentID == "gemini-cli", !geminiNames.isEmpty {
+                names = geminiNames.filter { !$0.contains("/") && !$0.contains("\\") && $0 != ".." }
+            } else {
+                names = [name]
+            }
+            if context.agentID == "antigravity" {
+                let home = AppPaths.expand("~/.gemini")
+                for name in names { add(home + "/" + name, boundary: home) }
             } else if context.agentID == "copilot-cli" {
                 add(user + "/copilot-instructions.md", boundary: user)
                 output.notices.append("Copilot CLI combines instruction sources without a general precedence order.")

@@ -175,6 +175,14 @@ enum DocsCatalog {
     /// path, so the same entry covers both `~/.codex/config.toml` and any
     /// registered project's `.codex/config.toml`. Order matters only where
     /// one suffix could be a tail of another; none of these overlap.
+    private static let devinLocalConfig = FileDoc(
+        title: "Devin Local settings",
+        body: "JSON with comments for Devin Local settings such as permissions, config imports and hooks. Project-local overrides are stored in .devin/config.local.json.",
+        docsURL: URL(string: "https://docs.devin.ai/cli/reference/configuration/config-file"),
+        titleES: "Ajustes de Devin Local",
+        bodyES: "JSON con comentarios para ajustes de Devin Local como permisos, importación de configuraciones y hooks. Las preferencias locales del proyecto se guardan en .devin/config.local.json."
+    )
+
     private static let pathSuffixDocs: [(String, FileDoc)] = [
         (".claude/settings.json", .init(
             title: "Claude Code settings",
@@ -225,12 +233,33 @@ enum DocsCatalog {
             titleES: "Ajustes de Gemini CLI",
             bodyES: "Preferencias del CLI de Gemini: autenticación seleccionada, tema, integración con IDE, checkpoints y servidores MCP.\n\nUna copia de proyecto sobrescribe la de usuario para las mismas claves."
         )),
+        (".gemini/antigravity-cli/settings.json", .init(
+            title: "Antigravity CLI settings",
+            body: "User preferences for the Antigravity CLI. Hooks, keybindings and MCP servers have their own configuration files.",
+            docsURL: URL(string: "https://antigravity.google/docs/settings/#antigravity-cli"),
+            titleES: "Ajustes de Antigravity CLI",
+            bodyES: "Preferencias de usuario de Antigravity CLI. Los hooks, los atajos y los servidores MCP tienen sus propios archivos de configuración."
+        )),
+        (".gemini/antigravity-cli/keybindings.json", .init(
+            title: "Antigravity CLI keybindings",
+            body: "User keyboard shortcuts for the Antigravity CLI.",
+            docsURL: URL(string: "https://antigravity.google/docs/settings/#other-configuration-files"),
+            titleES: "Atajos de Antigravity CLI",
+            bodyES: "Atajos de teclado del usuario para Antigravity CLI."
+        )),
         (".gemini/config/mcp_config.json", .init(
-            title: "Antigravity/Gemini MCP (post-migration)",
-            body: "After the 2.0 migration, Antigravity (app, IDE and CLI) shares this folder: the common MCP servers live here.",
-            docsURL: nil,
-            titleES: "MCP de Antigravity/Gemini (post-migración)",
-            bodyES: "Tras la migración 2.0, Antigravity (app, IDE y CLI) comparte esta carpeta: aquí viven los servidores MCP comunes."
+            title: "Antigravity user MCP servers",
+            body: "MCP servers shared across Antigravity workspaces. A workspace can also declare its own servers in .agents/mcp_config.json.",
+            docsURL: URL(string: "https://antigravity.google/docs/mcp/"),
+            titleES: "Servidores MCP de usuario de Antigravity",
+            bodyES: "Servidores MCP compartidos entre los espacios de trabajo de Antigravity. Cada espacio puede declarar sus propios servidores en .agents/mcp_config.json."
+        )),
+        (".agents/mcp_config.json", .init(
+            title: "Antigravity workspace MCP servers",
+            body: "MCP servers declared for this workspace. The shared user configuration lives in ~/.gemini/config/mcp_config.json.",
+            docsURL: URL(string: "https://antigravity.google/docs/mcp/"),
+            titleES: "Servidores MCP del espacio de trabajo de Antigravity",
+            bodyES: "Servidores MCP declarados para este espacio de trabajo. La configuración compartida del usuario está en ~/.gemini/config/mcp_config.json."
         )),
         (".gemini/antigravity/mcp_config.json", .init(
             title: "Antigravity MCP (legacy)",
@@ -325,10 +354,34 @@ enum DocsCatalog {
         )),
         (".config/devin/mcp_config.json", .init(
             title: "Devin Desktop MCP servers",
-            body: "MCP servers for the Cascade agent (mcpServers; serverUrl or url for remote servers). Values may use ${env:VAR} or ${file:/path} interpolation. Official pages also list ~/.codeium/mcp_config.json; which file a session loads is not verified. Inventoried read-only here.",
-            docsURL: URL(string: "https://docs.devin.ai/desktop/cascade/mcp"),
+            body: "User MCP configuration for Devin Local. Project files can define their own servers. Inventoried read-only here.",
+            docsURL: URL(string: "https://docs.devin.ai/desktop/devin-local/customizations#mcp-servers"),
             titleES: "Servidores MCP de Devin Desktop",
-            bodyES: "Servidores MCP del agente Cascade (mcpServers; serverUrl o url para servidores remotos). Los valores pueden usar interpolación ${env:VAR} o ${file:/ruta}. Las páginas oficiales también citan ~/.codeium/mcp_config.json; no se verifica qué archivo carga una sesión. Aquí se inventaría en solo lectura."
+            bodyES: "Configuración MCP de usuario de Devin Local. Los archivos de proyecto pueden definir sus propios servidores. Se inspecciona en modo de solo lectura."
+        )),
+        (".devin/mcp_config.json", .init(
+            title: "Devin Local project MCP servers",
+            body: "MCP servers shared with the project. Each developer can override them in .devin/mcp_config.local.json.",
+            docsURL: URL(string: "https://docs.devin.ai/desktop/devin-local/customizations#mcp-servers"),
+            titleES: "Servidores MCP de proyecto de Devin Local",
+            bodyES: "Servidores MCP que se comparten con el proyecto. Cada desarrollador puede sobrescribirlos en .devin/mcp_config.local.json."
+        )),
+        (".devin/mcp_config.local.json", .init(
+            title: "Devin Local personal MCP overrides",
+            body: "Personal MCP overrides for this project. This file is excluded from history.",
+            docsURL: URL(string: "https://docs.devin.ai/desktop/devin-local/customizations#mcp-servers"),
+            titleES: "Anulaciones MCP personales de Devin Local",
+            bodyES: "Cambios MCP personales para este proyecto. Este archivo se excluye del historial."
+        )),
+        (".config/devin/config.json", devinLocalConfig),
+        (".devin/config.json", devinLocalConfig),
+        (".devin/config.local.json", devinLocalConfig),
+        (".devin/hooks.v1.json", .init(
+            title: "Devin Local project hooks",
+            body: "Commands or prompts configured for Devin Local lifecycle events. Event names are top-level keys.",
+            docsURL: URL(string: "https://docs.devin.ai/cli/extensibility/hooks/overview"),
+            titleES: "Hooks de proyecto de Devin Local",
+            bodyES: "Comandos o prompts configurados para los eventos del ciclo de vida de Devin Local. Los nombres de eventos son claves de primer nivel."
         )),
         (".codeium/mcp_config.json", .init(
             title: "Devin Desktop MCP servers (FAQ location)",
@@ -465,7 +518,7 @@ enum DocsCatalog {
 
     // MARK: Official references (generated tables in DocsCatalogReference.swift)
 
-    static let codexReferenceURL = URL(string: "https://developers.openai.com/codex/config-reference")
+    static let codexReferenceURL = URL(string: "https://learn.chatgpt.com/docs/config-file/config-reference")
 
     /// `settings-reference` anchors are the dotted key, lowercased, with
     /// dots turned into dashes (e.g. `permissions.allow` → `#permissions-allow`).
@@ -622,11 +675,9 @@ enum DocsCatalog {
         "statusLine.hideVimModeIndicator": .init("Hides the built-in vim mode indicator when your script renders it itself.",
                                                  es: "Oculta el indicador de modo vim integrado cuando tu script lo muestra por su cuenta.",
                     spec: claudeSub("statusLine", .bool)),
-        "subagentStatusLine.type": .init("Kind of subagent row renderer; \"command\" runs your own script.", es: "Tipo de renderizador de filas de subagentes; \"command\" ejecuta tu propio script.",
-                    spec: claudeSub("subagentStatusLine", .string, options: ["command"])),
-        "subagentStatusLine.command": .init("Command that receives the visible subagent rows as JSON on stdin and writes back {\"id\", \"content\"} lines to replace them.",
-                                            es: "Comando que recibe las filas visibles de subagentes como JSON por stdin y devuelve líneas {\"id\", \"content\"} para reemplazarlas.",
-                    spec: claudeSub("subagentStatusLine", .string)),
+        "subagentStatusLine": .init("Claude Code 2.1.323 removed support for custom subagent rows configured with this key.",
+                                  es: "Claude Code 2.1.323 retiró las filas personalizadas de subagentes configuradas con esta clave.",
+                                  docsURL: URL(string: "https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21323")),
         "voice.enabled": .init("Turns voice dictation on or off.", es: "Activa o desactiva el dictado por voz.",
                     spec: claudeSub("voice", .bool)),
         "voice.mode": .init("How the dictation key behaves.", es: "Cómo se comporta la tecla de dictado.",

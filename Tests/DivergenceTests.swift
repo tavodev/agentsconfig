@@ -63,8 +63,8 @@ struct DivergenceTests {
         let global = store.divergences(projectRoot: "")
         let demo = try #require(global.first { $0.kind == .skills && $0.subject == "demo" })
         #expect(demo.summary == "Copies of this skill differ between agents.")
-        // OpenCode also reads ~/.claude/skills; Antigravity has its own folder.
-        #expect(Set(demo.missingFamilies) == ["codex", "antigravity"])
+        // OpenCode also reads ~/.claude/skills and Antigravity CLI reads ~/.gemini/skills.
+        #expect(demo.missingFamilies == ["codex"])
 
         let claudeDemo = try #require(demo.members.first { $0.family == "claude-code" }).path
         #expect(store.copySkill(from: claudeDemo, to: "codex", scope: ""))
@@ -75,7 +75,7 @@ struct DivergenceTests {
         #expect(try env.read(".agents/skills/demo/SKILL.md") == "---\nname: demo\n---\n")
         #expect(env.posixPermissions(".agents/skills/demo/SKILL.md") == 0o600)
         let after = try #require(store.divergences(projectRoot: "").first { $0.kind == .skills && $0.subject == "demo" })
-        #expect(after.missingFamilies == ["antigravity"])
+        #expect(after.missingFamilies.isEmpty)
 
         let bundle = try #require(store.divergences(projectRoot: "").first { $0.subject == "bundle" })
         #expect(!store.copySkill(from: bundle.members[0].path, to: "codex", scope: ""))

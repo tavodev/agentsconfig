@@ -26,8 +26,8 @@
     "custom": true,
     "default": null,
     "deprecated": false,
-    "en": "Start every session as a named subagent with its prompt, tools, and model.",
-    "es": "Inicia cada sesión como un subagent con nombre, con su prompt, herramientas y modelo.",
+    "en": "Start sessions as a named subagent with its prompt, tools, and model.",
+    "es": "Inicia sesiones con un subagente identificado por nombre, con sus instrucciones, herramientas y modelo.",
     "kind": "string",
     "max": null,
     "min": null,
@@ -42,7 +42,7 @@
   },
   "agentPushNotifEnabled": {
     "custom": true,
-    "default": "false",
+    "default": null,
     "deprecated": false,
     "en": "Let Claude send a push notification to your phone when it decides to.",
     "es": "Permite que Claude envíe una notificación push a tu teléfono cuando lo decida.",
@@ -132,6 +132,21 @@
       "managed"
     ],
     "topic": "Permission settings"
+  },
+  "allowedAdminConsoleOrgUUIDs": {
+    "custom": true,
+    "default": null,
+    "deprecated": false,
+    "en": "List the Enterprise Admin Console organizations whose settings a machine accepts.",
+    "es": "Enumera las organizaciones de Enterprise Admin Console cuyos ajustes puede aceptar el equipo.",
+    "kind": "other",
+    "max": null,
+    "min": null,
+    "options": [],
+    "scopes": [
+      "managed"
+    ],
+    "topic": "Authentication and providers"
   },
   "allowedChannelPlugins": {
     "custom": true,
@@ -344,6 +359,39 @@
     ],
     "topic": "Git and attribution"
   },
+  "attributionProject": {
+    "custom": true,
+    "default": null,
+    "deprecated": false,
+    "en": "Name the claude.ai Project your usage is reported under.",
+    "es": "Indica el proyecto de claude.ai al que se atribuye tu uso en los informes.",
+    "kind": "string",
+    "max": null,
+    "min": null,
+    "options": [],
+    "scopes": [
+      "user",
+      "project",
+      "local",
+      "managed"
+    ],
+    "topic": "Privacy and telemetry"
+  },
+  "attributionProjectPolicy": {
+    "custom": true,
+    "default": null,
+    "deprecated": false,
+    "en": "Set your organization's default Project for usage reports.",
+    "es": "Define el proyecto predeterminado de la organización para los informes de uso.",
+    "kind": "object",
+    "max": null,
+    "min": null,
+    "options": [],
+    "scopes": [
+      "managed"
+    ],
+    "topic": "Privacy and telemetry"
+  },
   "autoCompactEnabled": {
     "custom": true,
     "default": "true",
@@ -369,7 +417,7 @@
     "en": "Set how full the context gets before Claude Code compacts.",
     "es": "Define qué tan lleno debe estar el contexto antes de que Claude Code lo compacte.",
     "kind": "number",
-    "max": 1000000.0,
+    "max": null,
     "min": 100000.0,
     "options": [],
     "scopes": [
@@ -415,8 +463,8 @@
     "custom": true,
     "default": "true",
     "deprecated": false,
-    "en": "Turn off automatic install of the IDE extension from a VS Code terminal.",
-    "es": "Desactiva la instalación automática de la extensión del IDE desde una terminal de VS Code.",
+    "en": "Let `/ide` install the IDE extension from an external terminal.",
+    "es": "Permite que `/ide` instale la extensión del IDE desde una terminal externa.",
     "kind": "bool",
     "max": null,
     "min": null,
@@ -856,6 +904,22 @@
     ],
     "topic": "Agents, sessions, and worktrees"
   },
+  "customHeadersHelper": {
+    "custom": true,
+    "default": null,
+    "deprecated": false,
+    "en": "Generate rotating HTTP headers for a gateway with your own command.",
+    "es": "Genera encabezados HTTP rotativos para un gateway mediante un comando propio.",
+    "kind": "string",
+    "max": null,
+    "min": null,
+    "options": [],
+    "scopes": [
+      "user",
+      "managed"
+    ],
+    "topic": "Authentication and providers"
+  },
   "defaultShell": {
     "custom": false,
     "default": "\"bash\"",
@@ -924,6 +988,25 @@
       "managed"
     ],
     "topic": "Model and responses"
+  },
+  "desktopMcpServersListScope": {
+    "custom": false,
+    "default": null,
+    "deprecated": false,
+    "en": "Choose where the managed MCP lists apply to servers added in the desktop app.",
+    "es": "Define dónde se aplican las listas MCP administradas a los servidores agregados en la app de escritorio.",
+    "kind": "string",
+    "max": null,
+    "min": null,
+    "options": [
+      "code",
+      "all",
+      "off"
+    ],
+    "scopes": [
+      "managed"
+    ],
+    "topic": "MCP"
   },
   "desktopSessionCleanupPeriodDays": {
     "custom": true,
@@ -1155,6 +1238,21 @@
     ],
     "topic": "Remote, desktop, and notifications"
   },
+  "disableDirectMcpSkills": {
+    "custom": true,
+    "default": null,
+    "deprecated": false,
+    "en": "Turn skills from MCP servers other than connectors on or off for your organization.",
+    "es": "Activa o desactiva para la organización las skills de servidores MCP ajenos a los conectores.",
+    "kind": "bool",
+    "max": null,
+    "min": null,
+    "options": [],
+    "scopes": [
+      "managed"
+    ],
+    "topic": "MCP"
+  },
   "disableMobileSimulatorTools": {
     "custom": true,
     "default": null,
@@ -1184,6 +1282,21 @@
       "user",
       "project",
       "local",
+      "managed"
+    ],
+    "topic": "Remote, desktop, and notifications"
+  },
+  "disableRemotePreviewScripts": {
+    "custom": true,
+    "default": null,
+    "deprecated": false,
+    "en": "Turn off scripts in HTML files that people open in the desktop app's SSH and WSL sessions.",
+    "es": "Desactiva los scripts de archivos HTML que se abren en sesiones SSH y WSL de la app de escritorio.",
+    "kind": "bool",
+    "max": null,
+    "min": null,
+    "options": [],
+    "scopes": [
       "managed"
     ],
     "topic": "Remote, desktop, and notifications"
@@ -1220,6 +1333,21 @@
       "managed"
     ],
     "topic": "Plugins and skills"
+  },
+  "disableWindowsBashCommandSplit": {
+    "custom": true,
+    "default": "false",
+    "deprecated": false,
+    "en": "On Windows, stop Claude Code from splitting a long Bash command into multiple arguments.",
+    "es": "Impide que Claude Code divida un comando Bash largo en varios argumentos en Windows.",
+    "kind": "bool",
+    "max": null,
+    "min": null,
+    "options": [],
+    "scopes": [
+      "managed"
+    ],
+    "topic": "Enterprise and managed settings"
   },
   "disableWorkflows": {
     "custom": true,
@@ -1408,6 +1536,21 @@
       "managed"
     ],
     "topic": "Plugins and skills"
+  },
+  "enforceAnthropicSignIn": {
+    "custom": true,
+    "default": null,
+    "deprecated": false,
+    "en": "Require a claude.ai login on Anthropic's API, or an Enterprise Admin Console sign-in.",
+    "es": "Exige iniciar sesión en claude.ai al usar la API de Anthropic o en Enterprise Admin Console.",
+    "kind": "bool",
+    "max": null,
+    "min": null,
+    "options": [],
+    "scopes": [
+      "managed"
+    ],
+    "topic": "Authentication and providers"
   },
   "enforceAvailableModels": {
     "custom": true,
@@ -1664,8 +1807,8 @@
     "custom": true,
     "default": null,
     "deprecated": false,
-    "en": "Pin claude.ai logins to your organization; only a managed source enforces it.",
-    "es": "Fija los inicios de sesión de claude.ai a tu organización; solo una fuente administrada lo aplica.",
+    "en": "Pin claude.ai logins to your organization; only managed settings enforce it.",
+    "es": "Restringe los inicios de sesión en claude.ai a tu organización si lo imponen los ajustes administrados.",
     "kind": "other",
     "max": null,
     "min": null,
@@ -1818,7 +1961,7 @@
   },
   "inputNeededNotifEnabled": {
     "custom": true,
-    "default": "false",
+    "default": null,
     "deprecated": false,
     "en": "Get a push notification when Claude is waiting on you.",
     "es": "Recibe una notificación push cuando Claude esté esperando tu respuesta.",
@@ -1996,7 +2139,7 @@
     "max": null,
     "min": null,
     "options": [
-      "2.1.100"
+      "2.1.323"
     ],
     "scopes": [
       "user",
@@ -2164,8 +2307,8 @@
     "custom": true,
     "default": null,
     "deprecated": false,
-    "en": "Set allow, ask, and deny rules and the starting permission mode.",
-    "es": "Define reglas de permitir, preguntar y denegar, y el modo de permisos inicial.",
+    "en": "Set allow, ask, and deny rules and the default permission mode.",
+    "es": "Define las reglas para permitir, preguntar y denegar, junto con el modo de permisos predeterminado.",
     "kind": "object",
     "max": null,
     "min": null,
@@ -2218,8 +2361,8 @@
     "custom": true,
     "default": null,
     "deprecated": false,
-    "en": "Always prompt before listed tool uses.",
-    "es": "Pregunta siempre antes de los usos de herramientas listados.",
+    "en": "Prompt before listed tool uses.",
+    "es": "Pide confirmación antes de usar las herramientas enumeradas.",
     "kind": "array",
     "max": null,
     "min": null,
@@ -2272,8 +2415,8 @@
     "custom": false,
     "default": null,
     "deprecated": false,
-    "en": "Set the permission mode new sessions start in.",
-    "es": "Define el modo de permisos con el que inician las sesiones nuevas.",
+    "en": "Set the default permission mode for new sessions.",
+    "es": "Define el modo de permisos predeterminado de las sesiones nuevas.",
     "kind": "string",
     "max": null,
     "min": null,
@@ -2308,6 +2451,22 @@
       "user",
       "project",
       "local",
+      "managed"
+    ],
+    "topic": "Permission settings"
+  },
+  "permissions.denyInsteadOfPrompting": {
+    "custom": true,
+    "default": null,
+    "deprecated": false,
+    "en": "Deny tool calls that would wait on a permission prompt, so a session nobody is watching keeps working.",
+    "es": "Deniega las llamadas a herramientas que quedarían esperando una confirmación para que la sesión pueda seguir sin supervisión.",
+    "kind": "bool",
+    "max": null,
+    "min": null,
+    "options": [],
+    "scopes": [
+      "user",
       "managed"
     ],
     "topic": "Permission settings"
@@ -2434,7 +2593,7 @@
     "es": "Vuelve a ejecutar el auxiliar en segundo plano a intervalos.",
     "kind": "integer",
     "max": null,
-    "min": null,
+    "min": 60000.0,
     "options": [],
     "scopes": [
       "managed"
@@ -2780,7 +2939,7 @@
   },
   "sandbox.autoAllowBashIfSandboxed": {
     "custom": true,
-    "default": "true",
+    "default": "false",
     "deprecated": false,
     "en": "Run sandboxed commands without a permission prompt.",
     "es": "Ejecuta los comandos en sandbox sin aviso de permiso.",
@@ -2897,6 +3056,25 @@
     ],
     "topic": "Sandbox settings"
   },
+  "sandbox.credentials.preset": {
+    "custom": false,
+    "default": "\"standard\"",
+    "deprecated": false,
+    "en": "Choose whether the sandbox hides common credential locations such as `~/.ssh` and `~/.aws`.",
+    "es": "Define si el sandbox oculta ubicaciones de credenciales habituales como `~/.ssh` y `~/.aws`.",
+    "kind": "string",
+    "max": null,
+    "min": null,
+    "options": [
+      "standard",
+      "none"
+    ],
+    "scopes": [
+      "user",
+      "managed"
+    ],
+    "topic": "Sandbox settings"
+  },
   "sandbox.credentials.sigv4": {
     "custom": true,
     "default": null,
@@ -2989,8 +3167,8 @@
     "custom": true,
     "default": "false",
     "deprecated": false,
-    "en": "Refuse to start when the sandbox can't, instead of running unsandboxed.",
-    "es": "Se niega a iniciar cuando el sandbox no puede, en lugar de ejecutarse sin sandbox.",
+    "en": "Refuse to start when the sandbox can't, instead of running unsandboxed, except in an Anthropic-hosted environment.",
+    "es": "Impide iniciar la sesión si el sandbox no está disponible, excepto en entornos alojados por Anthropic.",
     "kind": "bool",
     "max": null,
     "min": null,
@@ -3025,8 +3203,8 @@
     "custom": true,
     "default": "false",
     "deprecated": false,
-    "en": "Stop developers from re-opening read paths your organization blocked.",
-    "es": "Evita que los desarrolladores vuelvan a abrir rutas de lectura que tu organización bloqueó.",
+    "en": "Honor `allowRead` entries only from managed settings.",
+    "es": "Aplica únicamente las entradas `allowRead` de los ajustes administrados.",
     "kind": "bool",
     "max": null,
     "min": null,
@@ -3040,8 +3218,8 @@
     "custom": true,
     "default": null,
     "deprecated": false,
-    "en": "Re-open reading inside a region `denyRead` blocks.",
-    "es": "Vuelve a permitir la lectura dentro de una región que `denyRead` bloquea.",
+    "en": "Re-open reading inside a region that `denyRead` blocks or that's hidden by default.",
+    "es": "Permite leer rutas bloqueadas por `denyRead` u ocultas de forma predeterminada.",
     "kind": "array",
     "max": null,
     "min": null,
@@ -3710,8 +3888,8 @@
     "custom": true,
     "default": null,
     "deprecated": false,
-    "en": "Lock agents to plugin and managed sources.",
-    "es": "Restringe los agentes a fuentes de plugins y administradas.",
+    "en": "Block agents from user and project sources.",
+    "es": "Bloquea los agentes de usuario y de proyecto.",
     "kind": "other",
     "max": null,
     "min": null,
@@ -3727,8 +3905,8 @@
     "custom": true,
     "default": null,
     "deprecated": false,
-    "en": "Lock hooks to plugin and managed sources.",
-    "es": "Restringe los hooks a fuentes de plugins y administradas.",
+    "en": "Block hooks from user and project sources.",
+    "es": "Bloquea los hooks de usuario y de proyecto.",
     "kind": "other",
     "max": null,
     "min": null,
@@ -3744,8 +3922,8 @@
     "custom": true,
     "default": null,
     "deprecated": false,
-    "en": "Lock MCP servers to plugin and managed sources.",
-    "es": "Restringe los servidores MCP a fuentes de plugins y administradas.",
+    "en": "Block MCP servers from user and project sources.",
+    "es": "Bloquea los servidores MCP de usuario y de proyecto.",
     "kind": "other",
     "max": null,
     "min": null,
@@ -3761,8 +3939,8 @@
     "custom": true,
     "default": null,
     "deprecated": false,
-    "en": "Lock skills to plugin and managed sources.",
-    "es": "Restringe los skills a fuentes de plugins y administradas.",
+    "en": "Block skills from user and project sources.",
+    "es": "Bloquea las skills de usuario y de proyecto.",
     "kind": "other",
     "max": null,
     "min": null,
@@ -3794,24 +3972,6 @@
       "managed"
     ],
     "topic": "Model and responses"
-  },
-  "subagentStatusLine": {
-    "custom": true,
-    "default": null,
-    "deprecated": false,
-    "en": "Rewrite rows in the subagent task display with your own command.",
-    "es": "Reescribe las filas de la vista de tareas de subagents con tu propio comando.",
-    "kind": "object",
-    "max": null,
-    "min": null,
-    "options": [],
-    "scopes": [
-      "user",
-      "project",
-      "local",
-      "managed"
-    ],
-    "topic": "Interface and terminal"
   },
   "switchModelsOnFlag": {
     "custom": true,

@@ -1087,6 +1087,22 @@
     ],
     "topic": "attachment"
   },
+  "automations": {
+    "custom": true,
+    "default": "true",
+    "deprecated": false,
+    "en": "Run prompts, shell commands or Code Mode actions on a timer, on a cron schedule, or on push events from connected MCP servers. Defaults to true; set false to disable.",
+    "es": "Ejecuta prompts, comandos de shell o acciones de Code Mode mediante temporizadores, calendarios cron o eventos entrantes de servidores MCP conectados. El valor predeterminado es `true`.",
+    "kind": "bool",
+    "max": null,
+    "min": null,
+    "options": [],
+    "scopes": [
+      "user",
+      "project"
+    ],
+    "topic": "General"
+  },
   "autoshare": {
     "custom": true,
     "default": null,
@@ -1448,6 +1464,22 @@
     "en": "Enable built-in formatters or configure formatter overrides.",
     "es": "Activa los formateadores integrados o configura sobrescrituras de formateadores.",
     "kind": "other",
+    "max": null,
+    "min": null,
+    "options": [],
+    "scopes": [
+      "user",
+      "project"
+    ],
+    "topic": "General"
+  },
+  "identities": {
+    "custom": true,
+    "default": null,
+    "deprecated": false,
+    "en": "Named ways to get a token from a company identity provider, which providers and remote MCP servers name in `identity`. Requires the identities flag.",
+    "es": "Define formas de obtener un token de un proveedor de identidad de la empresa. Los proveedores y servidores MCP remotos las referencian mediante `identity`. Requiere activar la opción identities.",
+    "kind": "object",
     "max": null,
     "min": null,
     "options": [],
@@ -2145,6 +2177,38 @@
     ],
     "topic": "providers"
   },
+  "providers.<name>.settings.tls.cert": {
+    "custom": true,
+    "default": null,
+    "deprecated": false,
+    "en": "PEM client certificate, usually `{file:/path/to/client.pem}`.",
+    "es": "Certificado de cliente en formato PEM, normalmente mediante una referencia como `{file:/ruta/cliente.pem}`.",
+    "kind": "string",
+    "max": null,
+    "min": null,
+    "options": [],
+    "scopes": [
+      "user",
+      "project"
+    ],
+    "topic": "providers"
+  },
+  "providers.<name>.settings.tls.key": {
+    "custom": true,
+    "default": null,
+    "deprecated": false,
+    "en": "PEM private key, usually `{file:/path/to/client.key}`.",
+    "es": "Clave privada en formato PEM, normalmente mediante una referencia como `{file:/ruta/cliente.key}`.",
+    "kind": "string",
+    "max": null,
+    "min": null,
+    "options": [],
+    "scopes": [
+      "user",
+      "project"
+    ],
+    "topic": "providers"
+  },
   "reference": {
     "custom": true,
     "default": null,
@@ -2343,7 +2407,7 @@
   },
   "snapshot": {
     "custom": true,
-    "default": null,
+    "default": "true",
     "deprecated": true,
     "en": "Enable or disable snapshot tracking. When false, filesystem snapshots are not recorded and undoing or reverting will not undo/redo file changes. Defaults to true.",
     "es": "Activa o desactiva el seguimiento de snapshots. Si es false, no se registran snapshots del sistema de archivos y deshacer o revertir no deshará ni rehará cambios en los archivos. Predeterminado: true.",
@@ -2375,7 +2439,7 @@
   },
   "subagent_depth": {
     "custom": true,
-    "default": null,
+    "default": "1",
     "deprecated": true,
     "en": "Maximum subagent nesting depth. Defaults to 1, which prevents subagents from launching subagents.",
     "es": "Profundidad máxima de anidamiento de subagentes. Predeterminado: 1, lo que impide que los subagentes lancen otros subagentes.",

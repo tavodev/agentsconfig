@@ -57,7 +57,7 @@ OUT.write_text(
     "extension DocsCatalog {\n"
     + table("claude", "claudeReference", "https://code.claude.com/docs/en/settings-reference")
     + "\n"
-    + table("codex", "codexReference", "https://developers.openai.com/codex/config-reference")
+    + table("codex", "codexReference", "https://learn.chatgpt.com/docs/config-file/config-reference")
     + "\n"
     + table("gemini", "geminiReference", "https://github.com/google-gemini/gemini-cli/blob/main/schemas/settings.schema.json")
     + "\n"

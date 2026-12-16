@@ -35,6 +35,41 @@ struct CatalogCoverageTests {
         #expect(files.contains { $0.path.hasSuffix("/.opencode/skills/local/SKILL.md") })
         #expect(store.agents.contains { $0.id == "antigravity::\(project.path)" })
     }
+
+    @Test func currentAntigravityAndDevinSourcesAreDiscovered() throws {
+        let env = try TestEnvironment()
+        defer { env.teardown() }
+        try env.write(".gemini/antigravity-cli/keybindings.json", "{}")
+        #expect(AgentRegistry.detect().contains { $0.id == "antigravity" })
+        let settings = try env.write(".gemini/antigravity-cli/settings.json", "{}")
+        try env.write(".copilot/hooks/personal.json", #"{"hooks":{}}"#)
+        try env.write(".config/devin/config.json", "{// User settings\n\"hooks\":{}}")
+        let project = try env.makeProjectRoot()
+        defer { try? FileManager.default.removeItem(at: project) }
+        try env.write(root: project, ".agents/mcp_config.json", #"{"mcpServers":{"antigravity-fixture":{"command":"fixture"}}}"#)
+        try env.write(root: project, ".devin/mcp_config.local.json", """
+        { // Personal server
+          "mcpServers": {"devin-fixture": {"command": "fixture"}}
+        }
+        """)
+        let devinHooks = try env.write(root: project, ".devin/hooks.v1.json",
+                                       #"{"SessionStart":[{"hooks":[{"type":"command","command":"fixture"}]}]}"#)
+        try env.write(root: project, ".github/hooks/project.json", #"{"hooks":{}}"#)
+
+        let store = env.makeStore()
+        store.addProject(path: project.path)
+        let antigravity = try #require(store.agents.first { $0.id == "antigravity" })
+        #expect(antigravity.files.contains { $0.path == settings.path && $0.excludeFromHistory })
+        #expect(!store.agents.contains { $0.id == "gemini-cli" })
+        #expect(store.mcpEntries(for: "antigravity-fixture").first?.agentID == "antigravity::\(project.path)")
+        #expect(store.mcpEntries(for: "devin-fixture").first?.agentID == "windsurf::\(project.path)")
+        let existing = store.agents.flatMap(\.files).filter(\.exists)
+        #expect(store.hookMap(projectRoot: project.path).contains { $0.sourcePath == devinHooks.path && $0.event == "SessionStart" })
+        for suffix in [".config/devin/config.json", ".devin/mcp_config.local.json", ".devin/hooks.v1.json", ".copilot/hooks/personal.json",
+                       ".github/hooks/project.json", ".agents/mcp_config.json"] {
+            #expect(existing.contains { $0.path.hasSuffix(suffix) && $0.readOnly }, "missing \(suffix)")
+        }
+    }
     @Test func systemSourcesStayIsolatedAndReadOnly() throws {
         let env = try TestEnvironment(); defer { env.teardown() }
         try env.installCodex()

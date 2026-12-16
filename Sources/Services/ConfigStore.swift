@@ -536,8 +536,12 @@ final class ConfigStore {
             let name = names[family] ?? agent.name
             for file in agent.files where file.exists && file.format.isStructured
                 && seen.insert(family + "|" + file.path).inserted {
-                guard let tree = documents[file.path]?.tree as? [String: Any], tree["hooks"] is [String: Any] else { continue }
-                sources.append(.init(agentID: family, agentName: name, path: file.path, tree: tree,
+                guard let tree = documents[file.path]?.tree as? [String: Any] else { continue }
+                let standaloneDevinHooks = family == "windsurf"
+                    && ConfigFileContext.matches(file.path, suffix: ".devin/hooks.v1.json")
+                let hookDocument = standaloneDevinHooks ? ["hooks": tree] : tree
+                guard hookDocument["hooks"] is [String: Any] else { continue }
+                sources.append(.init(agentID: family, agentName: name, path: file.path, tree: hookDocument,
                                      orca: orcaHookSource(for: file.path)))
             }
         }

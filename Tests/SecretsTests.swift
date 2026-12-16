@@ -10,6 +10,14 @@ struct SecretsTests {
 
     private let masked = "••••••••"
 
+    @Test func openCodeTlsPrivateKeysAreMasked() {
+        let source = #"{"providers":{"example":{"settings":{"tls":{"key":"test-private-material","cert":"public-cert"}}}}}"#
+        let safe = Secrets.maskText(source, format: .json, masking: true)
+        #expect(!safe.contains("test-private-material"))
+        #expect(safe.contains("public-cert"))
+        #expect(Secrets.maskLine("-----BEGIN PRIVATE KEY-----") == masked)
+    }
+
     @Test func embeddedCredentialURLsAndBrokenEscapedKeysAreHidden() throws {
         let env = try TestEnvironment()
         defer { env.teardown() }

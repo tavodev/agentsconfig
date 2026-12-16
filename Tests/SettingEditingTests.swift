@@ -94,6 +94,24 @@ struct SettingEditingTests {
         #expect(try TOMLScalarEditor.replacingStringList(in: source, path: ["tui", "keys"], with: []).hasSuffix("keys = []\n"))
     }
 
+    @Test func refreshedSettingsExposeDocumentedDefaultsAndKeepLegacyHelp() throws {
+        let claude = "/Users/fixture/.claude/settings.json"
+        let codex = "/Users/fixture/.codex/config.toml"
+        let gemini = "/Users/fixture/.gemini/settings.json"
+        let opencode = "/Users/fixture/repo/opencode.jsonc"
+
+        let sandbox = try #require(DocsCatalog.keyDoc(filePath: claude, keyPath: ["sandbox", "autoAllowBashIfSandboxed"])?.spec)
+        #expect(sandbox.defaultJSON == "false")
+        let preset = try #require(DocsCatalog.keyDoc(filePath: claude, keyPath: ["sandbox", "credentials", "preset"])?.spec)
+        #expect(preset.isEnum && preset.options == ["standard", "none"])
+        let catalog = try #require(DocsCatalog.settingsCatalog(filePath: claude))
+        #expect(!catalog.contains { $0.segments.first == "subagentStatusLine" })
+        #expect(DocsCatalog.keyDoc(filePath: claude, keyPath: ["subagentStatusLine"])?.summaryES != nil)
+        #expect(DocsCatalog.keyDoc(filePath: codex, keyPath: ["tui", "max_conversation_width"])?.spec?.min == 20)
+        #expect(DocsCatalog.keyDoc(filePath: gemini, keyPath: ["model", "requestTimeoutMs"])?.spec?.defaultJSON == "60000")
+        #expect(DocsCatalog.keyDoc(filePath: opencode, keyPath: ["automations"])?.spec?.defaultJSON == "true")
+    }
+
     @Test func tomlArraysWithCommentsOrOtherTypesStayInSource() throws {
         let source = "a = [\n  \"x\", # why\n]\nb = [1, 2]\n"
         #expect(try TOMLScalarEditor.stringLists(in: source).isEmpty)

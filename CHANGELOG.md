@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Refreshed the bilingual settings catalog for Claude Code, Codex, Gemini CLI and OpenCode. Claude Code's removed `subagentStatusLine` still has help for existing files.
+- Added Antigravity CLI settings, keybindings and skill sources, Antigravity hooks and workspace MCP, and read-only inventory for Copilot CLI hook files and Devin Local settings, MCP and hooks.
+
 ## 0.3.1 — 2026-12-07
 
 Build 6. Arrives through Sparkle for users of 0.2.0 and 0.3.0.
