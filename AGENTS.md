@@ -110,8 +110,11 @@ Límite: `AGENTSCONFIG_HOME` solo redirige rutas. Para UI aislada, usar
   - Contrato completo en `docs/ORCA.md`. `OrcaDetection.swift`: carpeta de datos
     (Ajustes `orcaDataPath` → `ORCA_USER_DATA_PATH` solo fuera de ejecuciones
     aisladas → predeterminada), cuenta Claude seleccionada (`selected-host`),
-    hooks gestionados de Codex. Sin huérfanos ni cuenta Codex seleccionada (exigen
-    leer el almacén de ajustes de Orca). `OrcaLayerNotes.swift`: notas por clave
+    hooks gestionados de Codex y correo asociado (`Agent.accountEmail`, solo para
+    visualización: `oauthAccount.emailAddress` de `.claude.json` en Claude Code y
+    solo el claim `email` del JWT `tokens.id_token` en `auth.json` para cuentas
+    de Codex, sin listar ni retener `auth.json`). Sin huérfanos ni cuenta Codex
+    seleccionada (exigen leer el almacén de ajustes de Orca). `OrcaLayerNotes.swift`: notas por clave
     desde `ConfigStore.layerNotes` (`layerContext` sigue en nil). `HookMap` marca
     cuenta y `OrcaHookRole` (gestionado/heredado/copia obsoleta/propio).
 - `Sources/Services/ConfigStore.swift` — `@Observable` store: documentos,

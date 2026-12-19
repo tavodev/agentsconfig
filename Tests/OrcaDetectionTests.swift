@@ -248,5 +248,74 @@ struct OrcaDetectionTests {
         #expect(OrcaIntegration.layerNotes(relation: .accountOwned, kind: .codex, fileName: "hooks.json",
                                            copy: ["hooks": [:]], origin: nil, originPath: nil).isEmpty)
     }
+
+    // MARK: - Account email
+
+    private func makeFakeJWT(payloadJSON: String) -> String {
+        func b64url(_ s: String) -> String {
+            Data(s.utf8).base64EncodedString()
+                .replacingOccurrences(of: "+", with: "-")
+                .replacingOccurrences(of: "/", with: "_")
+                .replacingOccurrences(of: "=", with: "")
+        }
+        return "\(b64url(#"{"alg":"RS256","typ":"JWT"}"#)).\(b64url(payloadJSON)).fake-sig"
+    }
+
+    @Test func claudeAndCodexAccountEmailsAreExtractedWithoutListingAuthFiles() throws {
+        let env = try TestEnvironment(); defer { env.teardown() }
+        try installOrca(env)
+        let codexJWT = makeFakeJWT(payloadJSON: #"{"sub":"u1","email":"codex@example.test","name":"Fake User"}"#)
+        try env.write("\(codexHome)/auth.json", """
+        {"auth_mode":"chatgpt","OPENAI_API_KEY":null,"tokens":{"id_token":"\(codexJWT)","access_token":"secret-tok"}}
+        """)
+        let runtimeHome = "\(orca)/codex-runtime-home/home"
+        try env.write("\(runtimeHome)/config.toml", "model = \"gpt-fake\"\n")
+        try env.write("\(runtimeHome)/auth.json", """
+        {"tokens":{"id_token":"\(codexJWT)"}}
+        """)
+        let noEmailCodex = "\(orca)/codex-accounts/acct-apikey-0003/home"
+        try env.write("\(noEmailCodex)/config.toml", "model = \"gpt-fake\"\n")
+        try env.write("\(noEmailCodex)/auth.json", #"{"OPENAI_API_KEY":"sk-test-FAKE-9999"}"#)
+
+        let store = env.makeStore()
+        let claude = try #require(store.agents.first { $0.id == "claude-code:orca:acct-claude-0001" })
+        let codex = try #require(store.agents.first { $0.id == "codex:orca:acct-codex-0002" })
+        let apiKeyCodex = try #require(store.agents.first { $0.id == "codex:orca:acct-apikey-0003" })
+        let runtime = try #require(store.agents.first { $0.id == "codex:orca:runtime" })
+
+        #expect(claude.accountEmail == "fake@example.test")
+        #expect(claude.name == "Claude Code · Orca acct-cla")
+        #expect(codex.accountEmail == "codex@example.test")
+        #expect(codex.name == "Codex · Orca acct-cod")
+        #expect(apiKeyCodex.accountEmail == nil)
+        // Shared runtime home is not tied to a single account.
+        #expect(runtime.accountEmail == nil)
+        // Codex auth.json is never tracked or loaded into ConfigStore documents.
+        #expect(!codex.files.contains { $0.path.hasSuffix("/auth.json") })
+        #expect(store.documents[env.path("\(codexHome)/auth.json")] == nil)
+    }
+
+    @Test func jwtAndClaudeEmailParsersValidateInputAndBase64Url() {
+        typealias O = OrcaIntegration
+        // Exercise base64url characters (- and _) and different padding remainders.
+        let jwt1 = makeFakeJWT(payloadJSON: #"{"email":"user+tag@sub.example.test","note":"?>?"}"#)
+        #expect(O.jwtEmailClaim(from: jwt1) == "user+tag@sub.example.test")
+        let jwt2 = makeFakeJWT(payloadJSON: #"{"email":"  trimmed@example.test \n"}"#)
+        #expect(O.jwtEmailClaim(from: jwt2) == "trimmed@example.test")
+
+        #expect(O.jwtEmailClaim(from: "not-a-jwt") == nil)
+        #expect(O.jwtEmailClaim(from: "a.b") == nil)
+        #expect(O.jwtEmailClaim(from: "a..c") == nil)
+        #expect(O.jwtEmailClaim(from: "a.!.c") == nil)
+        #expect(O.jwtEmailClaim(from: makeFakeJWT(payloadJSON: #"{"email":"not-an-email"}"#)) == nil)
+        #expect(O.jwtEmailClaim(from: makeFakeJWT(payloadJSON: #"{"email":"bad\nline@example.test"}"#)) == nil)
+        #expect(O.jwtEmailClaim(from: makeFakeJWT(payloadJSON: #"{"email":"a b@example.test"}"#)) == nil)
+        #expect(O.jwtEmailClaim(from: makeFakeJWT(payloadJSON: #"{"sub":"no-email"}"#)) == nil)
+
+        #expect(O.claudeAccountEmail(fromJSONData: Data(#"{"oauthAccount":{"emailAddress":"a@b.test"}}"#.utf8)) == "a@b.test")
+        #expect(O.claudeAccountEmail(fromJSONData: Data(#"{"oauthAccount":{"emailAddress":""}}"#.utf8)) == nil)
+        #expect(O.claudeAccountEmail(fromJSONData: Data(#"{"oauthAccount":{}}"#.utf8)) == nil)
+        #expect(O.claudeAccountEmail(fromJSONData: Data("not json".utf8)) == nil)
+    }
 }
 }

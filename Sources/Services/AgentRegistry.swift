@@ -153,7 +153,8 @@ enum AgentRegistry {
             }) else { return nil }
             return Agent(
                 id: def.id, name: def.name, symbol: def.symbol, color: def.color,
-                files: resolveFiles(def), detectionPath: hit, notes: def.notes
+                files: resolveFiles(def), detectionPath: hit, notes: def.notes,
+                accountEmail: def.accountEmail
             )
         }.compactMap { $0 }
     }

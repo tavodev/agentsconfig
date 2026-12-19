@@ -107,6 +107,13 @@ inspector lo muestra como «pendiente».
 - **Agentes**: un «Claude Code · Orca <cuenta>» por perfil y un «Codex · Orca
   <cuenta>» por cuenta, más el home de ejecución. Las credenciales de Codex
   (`auth.json`) no se listan.
+- **Correo asociado**: para identificar cada cuenta en el sidebar, encabezado,
+  inspector, Centro de control, paleta de comandos y Centro MCP, se extrae
+  únicamente el correo (`Agent.accountEmail`): en Claude Code desde
+  `oauthAccount.emailAddress` de `<home>/.claude.json`, y en cuentas de Codex
+  decodificando en memoria únicamente el claim `email` del JWT `tokens.id_token`
+  en `<home>/auth.json` (sin listar, guardar, cachear ni exponer el archivo ni
+  sus tokens). El home compartido `codex-runtime-home` no muestra correo fijo.
 - **Solo lectura y origen**: los archivos espejo, stub y fusionados son de solo
   lectura con una nota; el inspector indica si están sincronizados, pendientes,
   difieren o no se puede determinar, y «Abrir origen» abre el original.
@@ -127,8 +134,10 @@ inspector lo muestra como «pendiente».
 ## Qué no hace
 
 - No escribe en ningún archivo de Orca ni ejecuta Orca, sus hooks ni su CLI.
-- No lee credenciales (`auth.json`, `.credentials.json`, `claude-accounts/*/auth`,
-  Llavero) ni el almacén de ajustes de Orca.
+- No lista ni expone credenciales (`auth.json`, `.credentials.json`,
+  `claude-accounts/*/auth`, Llavero) ni lee el almacén de ajustes de Orca
+  (en Codex `auth.json` solo se lee en memoria para extraer el claim no secreto
+  `email` de `tokens.id_token` y se descarta al instante).
 - **No marca perfiles huérfanos.** El registro de cuentas (`claudeManagedAccounts`)
   vive en el almacén de ajustes de Orca, junto a secretos sellados; `profile.json`
   solo prueba que la preparación terminó, no que la cuenta siga registrada. Orca

@@ -163,6 +163,7 @@ struct StructuredView: View {
             && !store.isReadOnly(path) && !store.savingPaths.contains(path) && !store.loadingPaths.contains(path)
         let catalog = canAdd ? DocsCatalog.settingsCatalog(filePath: path) : nil
         let keyLookup = DocsCatalog.keyLookup(for: path)
+        let fileDoc = DocsCatalog.fileDoc(for: path)
         let tomlInspection: TOMLScalarEditor.Inspection? = (!readOnly && format == .toml && !emptyOrMissing)
             ? (try? TOMLScalarEditor.inspect(currentText)) : nil
         let tomlExcludedPaths: Set<[String]> = {
@@ -180,6 +181,10 @@ struct StructuredView: View {
                 // Inline Security & Lint callouts right where the user edits
                 if let file = tracked, !file.issues.isEmpty {
                     inlineIssuesBanner(file: file, theme: theme)
+                }
+
+                if let fileDoc {
+                    fileHelpCard(fileDoc, theme: theme)
                 }
 
                 if !emptyOrMissing && parsedRoot?.isEmpty == true {
@@ -215,13 +220,15 @@ struct StructuredView: View {
                     }
                     addSettingBar(catalog: catalog, currentRoot: root, canAdd: canAdd)
                     if !readOnly && format == .toml {
-                        TOMLScalarEditingView(path: path, text: currentText, precomputed: tomlInspection, keyLookup: keyLookup)
+                        TOMLScalarEditingView(path: path, text: currentText, precomputed: tomlInspection,
+                                              keyLookup: keyLookup, fallbackDocsURL: fileDoc?.docsURL)
                     }
-                    specialCards(root: root, editable: isEditable)
+                    specialCards(root: root, editable: isEditable, keyLookup: keyLookup, fallbackDocsURL: fileDoc?.docsURL)
                     GenericInspector(filePath: path, root: root,
                                      editable: isEditable, excludedKeys: handledTopLevelKeys(root: root),
                                      excludedPaths: tomlExcludedPaths, mutate: mutate,
-                                     addContext: addCtx, keyLookup: keyLookup)
+                                     addContext: addCtx, keyLookup: keyLookup,
+                                     fallbackDocsURL: fileDoc?.docsURL)
                 } else {
                     Card {
                         Label(L("This file is not a structured JSON/TOML object."),
@@ -240,6 +247,41 @@ struct StructuredView: View {
         .task(id: path + "|" + (doc?.hash ?? "") + "|" + store.activeProjectRoot) {
             layerNotes = store.layerNotes(for: path)
         }
+    }
+
+    @ViewBuilder
+    private func fileHelpCard(_ doc: DocsCatalog.FileDoc, theme: CPTheme) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: "book.closed")
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(theme.accent)
+                .padding(.top, 2)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(doc.localizedTitle)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(theme.inkPrimary)
+                Text(doc.localizedBody)
+                    .font(.callout)
+                    .foregroundStyle(theme.inkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 8)
+            if let url = doc.docsURL {
+                Link(destination: url) {
+                    Label(L("Official docs"), systemImage: "arrow.up.right.square")
+                        .font(.system(size: 12, weight: .medium))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .pointerStyle(.link)
+                .help(url.absoluteString)
+                .accessibilityIdentifier("structured-file-docs")
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(theme.card, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(theme.border, lineWidth: 1))
     }
 
     @ViewBuilder
@@ -374,28 +416,33 @@ struct StructuredView: View {
     }
 
     @ViewBuilder
-    private func specialCards(root r: [String: Any], editable: Bool) -> some View {
+    private func specialCards(root r: [String: Any], editable: Bool,
+                              keyLookup: DocsCatalog.KeyLookup, fallbackDocsURL: URL?) -> some View {
         if let mcpKey = ["mcpServers", "mcp", "mcp_servers"].first(where: { r[$0] is [String: Any] }),
            let servers = r[mcpKey] as? [String: Any] {
             MCPCard(filePath: path, keyPath: [Seg.key(mcpKey)], servers: servers,
-                    editable: editable, mutate: mutate)
+                    editable: editable, mutate: mutate,
+                    doc: keyLookup.doc(for: [mcpKey]), fallbackDocsURL: fallbackDocsURL)
         }
         if let perms = r["permissions"] as? [String: Any] {
             PermissionsCard(keyPath: [.key("permissions")], perms: perms,
-                            editable: editable, mutate: mutate)
+                            editable: editable, mutate: mutate,
+                            keyLookup: keyLookup, fallbackDocsURL: fallbackDocsURL)
         }
         if let hooks = r["hooks"] as? [String: Any] {
-            HooksCard(hooks: hooks)
+            HooksCard(hooks: hooks, keyLookup: keyLookup, fallbackDocsURL: fallbackDocsURL)
         }
         if let plugins = r["enabledPlugins"] as? [String: Any] {
             BoolMapCard(title: L("Enabled plugins"), icon: "puzzlepiece",
                         keyPath: [.key("enabledPlugins")], map: plugins,
-                        editable: editable, mutate: mutate)
+                        editable: editable, mutate: mutate,
+                        doc: keyLookup.doc(for: ["enabledPlugins"]), fallbackDocsURL: fallbackDocsURL)
         }
         if let env = r["env"] as? [String: Any] {
             StringMapCard(title: L("Environment variables"), icon: "terminal",
                           keyPath: [.key("env")], map: env,
-                          editable: editable, mutate: mutate)
+                          editable: editable, mutate: mutate,
+                          doc: keyLookup.doc(for: ["env"]), fallbackDocsURL: fallbackDocsURL)
         }
     }
 }
@@ -426,12 +473,54 @@ struct Card<Content: View>: View {
 struct CardHeader: View {
     let title: String
     let icon: String
+    var doc: DocsCatalog.KeyDoc? = nil
+    var fallbackDocsURL: URL? = nil
     var body: some View {
-        HStack(spacing: 6) {
-            Image(systemName: icon).foregroundStyle(.secondary)
-            Text(title).font(.headline)
-            Spacer()
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Image(systemName: icon).foregroundStyle(.secondary)
+                Text(title).font(.headline)
+                if let doc {
+                    KeyDocButton(doc: doc)
+                }
+                Spacer()
+                if let url = doc?.docsURL ?? fallbackDocsURL {
+                    KeyDocsLink(url: url, compact: false)
+                }
+            }
+            if let doc {
+                Text(doc.attributedSummary)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
+    }
+}
+
+/// Direct 1-click button to open a setting's official documentation.
+struct KeyDocsLink: View {
+    let url: URL
+    var compact: Bool = true
+
+    var body: some View {
+        Link(destination: url) {
+            HStack(spacing: 3) {
+                Text(compact ? L("Docs") : L("Official docs"))
+                Image(systemName: "arrow.up.right")
+                    .font(.system(size: 9, weight: .semibold))
+            }
+            .font(.system(size: 11, weight: .medium))
+            .foregroundStyle(Color.accentColor)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(Color.accentColor.opacity(0.10), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .pointerStyle(.link)
+        .help(L("Open official docs") + " — " + url.absoluteString)
+        .accessibilityLabel(L("Official docs"))
+        .accessibilityIdentifier("key-doc-direct-link")
     }
 }
 
@@ -500,18 +589,21 @@ struct MCPCard: View {
     let servers: [String: Any]
     let editable: Bool
     let mutate: ((inout [String: Any]) -> Void) -> Void
+    var doc: DocsCatalog.KeyDoc? = nil
+    var fallbackDocsURL: URL? = nil
     @State private var showAdd = false
     private var names: [String] { servers.keys.sorted() }
 
     var body: some View {
         Card {
-            HStack {
-                CardHeader(title: L("MCP servers"), icon: "network")
+            HStack(alignment: .top, spacing: 8) {
+                CardHeader(title: L("MCP servers"), icon: "network", doc: doc, fallbackDocsURL: fallbackDocsURL)
                 if store.isMcpDestination(filePath) {
                     Button { showAdd = true } label: {
                         Image(systemName: "plus.circle.fill")
                     }
                     .buttonStyle(.plain)
+                    .padding(.top, 2)
                     .accessibilityLabel(L("Add MCP server"))
                     .popover(isPresented: $showAdd) { McpAddForm(path: filePath) { showAdd = false } }
                 }
@@ -592,24 +684,40 @@ struct PermissionsCard: View {
     let perms: [String: Any]
     let editable: Bool
     let mutate: ((inout [String: Any]) -> Void) -> Void
+    var keyLookup: DocsCatalog.KeyLookup? = nil
+    var fallbackDocsURL: URL? = nil
     @State private var newAllow = ""
     @State private var newDeny = ""
 
     var body: some View {
         Card {
-            CardHeader(title: L("Permissions"), icon: "lock.shield")
+            CardHeader(title: L("Permissions"), icon: "lock.shield",
+                       doc: keyLookup?.doc(for: ["permissions"]),
+                       fallbackDocsURL: fallbackDocsURL)
             if let mode = perms["defaultMode"] as? String {
-                HStack {
-                    Text("defaultMode").font(.callout).foregroundStyle(.secondary)
-                    Text(mode).font(.system(size: 13, design: .monospaced))
+                let modeDoc = keyLookup?.doc(for: ["permissions", "defaultMode"])
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text("defaultMode").font(.callout.monospaced()).foregroundStyle(.secondary)
+                        Text(mode).font(.system(size: 13, weight: .medium, design: .monospaced))
+                        if let modeDoc { KeyDocButton(doc: modeDoc) }
+                        Spacer()
+                        if let url = modeDoc?.docsURL { KeyDocsLink(url: url) }
+                    }
+                    if let modeDoc {
+                        Text(modeDoc.attributedSummary).font(.callout).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
             }
             StringListEditor(title: "allow", keyPath: keyPath + [.key("allow")],
                              values: perms["allow"] as? [Any] ?? [],
-                             newValue: $newAllow, editable: editable, mutate: mutate)
+                             newValue: $newAllow, editable: editable, mutate: mutate,
+                             doc: keyLookup?.doc(for: ["permissions", "allow"]))
             StringListEditor(title: "deny", keyPath: keyPath + [.key("deny")],
                              values: perms["deny"] as? [Any] ?? [],
-                             newValue: $newDeny, editable: editable, mutate: mutate)
+                             newValue: $newDeny, editable: editable, mutate: mutate,
+                             doc: keyLookup?.doc(for: ["permissions", "deny"]))
         }
     }
 }
@@ -622,10 +730,22 @@ struct StringListEditor: View {
     @Binding var newValue: String
     let editable: Bool
     let mutate: ((inout [String: Any]) -> Void) -> Void
+    var doc: DocsCatalog.KeyDoc? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
+            HStack(spacing: 6) {
+                Text(title).font(.system(size: 13, weight: .semibold, design: .monospaced)).foregroundStyle(.secondary)
+                if let doc { KeyDocButton(doc: doc) }
+                Spacer()
+                if let url = doc?.docsURL { KeyDocsLink(url: url) }
+            }
+            if let doc {
+                Text(doc.attributedSummary)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             ForEach(Array(values.enumerated()), id: \.offset) { i, v in
                 HStack(spacing: 6) {
                     Text(Secrets.displayText(String(describing: v), path: pathLabel(keyPath), masking: maskSecrets))
@@ -678,15 +798,31 @@ struct StringListEditor: View {
 
 struct HooksCard: View {
     let hooks: [String: Any]
+    var keyLookup: DocsCatalog.KeyLookup? = nil
+    var fallbackDocsURL: URL? = nil
 
     private var events: [String] { hooks.keys.sorted() }
 
     var body: some View {
         Card {
-            CardHeader(title: L("Hooks"), icon: "hook")
+            CardHeader(title: L("Hooks"), icon: "hook",
+                       doc: keyLookup?.doc(for: ["hooks"]),
+                       fallbackDocsURL: fallbackDocsURL)
             ForEach(events, id: \.self) { event in
+                let eventDoc = keyLookup?.doc(for: ["hooks", event])
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(event).font(.system(size: 13, weight: .semibold))
+                    HStack(spacing: 6) {
+                        Text(event).font(.system(size: 13, weight: .semibold))
+                        if let eventDoc { KeyDocButton(doc: eventDoc) }
+                        Spacer()
+                        if let url = eventDoc?.docsURL { KeyDocsLink(url: url) }
+                    }
+                    if let eventDoc {
+                        Text(eventDoc.attributedSummary)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     ForEach(Array(commands(for: event).enumerated()), id: \.offset) { _, cmd in
                         HookCommandRow(command: cmd)
                     }
@@ -747,6 +883,8 @@ struct BoolMapCard: View {
     let map: [String: Any]
     let editable: Bool
     let mutate: ((inout [String: Any]) -> Void) -> Void
+    var doc: DocsCatalog.KeyDoc? = nil
+    var fallbackDocsURL: URL? = nil
 
     private var boolKeys: [String] {
         map.keys.filter { isBool(map[$0]!) }.sorted()
@@ -754,7 +892,7 @@ struct BoolMapCard: View {
 
     var body: some View {
         Card {
-            CardHeader(title: title, icon: icon)
+            CardHeader(title: title, icon: icon, doc: doc, fallbackDocsURL: fallbackDocsURL)
             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 6) {
                 ForEach(boolKeys, id: \.self) { k in
                     Toggle(k, isOn: Binding(
@@ -781,10 +919,12 @@ struct StringMapCard: View {
     let map: [String: Any]
     let editable: Bool
     let mutate: ((inout [String: Any]) -> Void) -> Void
+    var doc: DocsCatalog.KeyDoc? = nil
+    var fallbackDocsURL: URL? = nil
 
     var body: some View {
         Card {
-            CardHeader(title: title, icon: icon)
+            CardHeader(title: title, icon: icon, doc: doc, fallbackDocsURL: fallbackDocsURL)
             ForEach(map.keys.sorted(), id: \.self) { k in
                 VStack(alignment: .leading, spacing: 6) {
                     Text(k)
@@ -869,7 +1009,9 @@ struct GenericInspector: View {
     let mutate: ((inout [String: Any]) -> Void) -> Void
     var addContext: AddSettingContext? = nil
     var keyLookup: DocsCatalog.KeyLookup? = nil
+    var fallbackDocsURL: URL? = nil
 
+    @AppStorage("hideInternalConfigKeys", store: AppSettings.defaults) private var hideInternalKeys = true
     @State private var expandedIDs: Set<String> = []
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
@@ -885,35 +1027,90 @@ struct GenericInspector: View {
         // Virtualized lazy disclosure tree: nested dictionaries/arrays are ONLY
         // traversed when expanded, and LazyVStack only instantiates rows in the
         // viewport — turning 500-key `.claude.json` opens from hundreds of ms into <5 ms.
-        let rows = visibleRows
-        if !rows.isEmpty {
+        let lookup = keyLookup ?? DocsCatalog.keyLookup(for: filePath)
+        let (rows, internalTopLevelCount) = buildRows(lookup: lookup)
+        if !rows.isEmpty || internalTopLevelCount > 0 {
             let theme = CPTheme(scheme: scheme)
-            let lookup = keyLookup ?? DocsCatalog.keyLookup(for: filePath)
             VStack(alignment: .leading, spacing: 12) {
-                CardHeader(title: L("All keys"), icon: "list.bullet.indent")
-                LazyVStack(alignment: .leading, spacing: 2) {
-                    ForEach(rows) { row in
-                        HStack(alignment: .top, spacing: 6) {
-                            if row.isExpandable {
-                                let expanded = expandedIDs.contains(row.id)
-                                Button {
-                                    if expanded { expandedIDs.remove(row.id) } else { expandedIDs.insert(row.id) }
-                                } label: {
-                                    Image(systemName: expanded ? "chevron.down" : "chevron.right")
-                                        .font(.system(size: 10, weight: .semibold))
-                                        .foregroundStyle(.secondary)
-                                        .frame(width: 16, height: 22)
-                                        .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel(expanded ? L("Collapse %@", row.node.label) : L("Expand %@", row.node.label))
-                            } else {
-                                Color.clear.frame(width: 16, height: 1)
-                            }
-                            NodeRow(node: row.node, filePath: filePath, editable: editable, mutate: mutate,
-                                    addContext: addContext, keyLookup: lookup)
+                HStack(spacing: 8) {
+                    Image(systemName: "list.bullet.indent").foregroundStyle(.secondary)
+                    Text(L("All keys")).font(.headline)
+                    Spacer()
+                    if internalTopLevelCount > 0 {
+                        Button {
+                            hideInternalKeys.toggle()
+                        } label: {
+                            Label(
+                                hideInternalKeys
+                                    ? L("Show %d internal", internalTopLevelCount)
+                                    : L("Hide %d internal", internalTopLevelCount),
+                                systemImage: hideInternalKeys ? "eye" : "eye.slash"
+                            )
+                            .font(.system(size: 11.5, weight: .medium))
                         }
-                        .padding(.leading, CGFloat(row.depth) * 16)
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .pointerStyle(.link)
+                        .help(L("Hide internal state, caches and counters that are rarely edited manually"))
+                        .accessibilityIdentifier("toggle-internal-keys")
+                    }
+                    if let url = fallbackDocsURL {
+                        KeyDocsLink(url: url, compact: false)
+                    }
+                }
+                if rows.isEmpty {
+                    HStack(spacing: 8) {
+                        Image(systemName: "eye.slash")
+                            .foregroundStyle(.secondary)
+                        Text(L("All remaining keys are internal runtime state (caches, counters, timestamps)."))
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 4)
+                } else {
+                    LazyVStack(alignment: .leading, spacing: 2) {
+                        ForEach(rows) { row in
+                            HStack(alignment: .top, spacing: 6) {
+                                if row.isExpandable {
+                                    let expanded = expandedIDs.contains(row.id)
+                                    Button {
+                                        if expanded { expandedIDs.remove(row.id) } else { expandedIDs.insert(row.id) }
+                                    } label: {
+                                        Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                                            .font(.system(size: 10, weight: .semibold))
+                                            .foregroundStyle(.secondary)
+                                            .frame(width: 16, height: 22)
+                                            .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel(expanded ? L("Collapse %@", row.node.label) : L("Expand %@", row.node.label))
+                                } else {
+                                    Color.clear.frame(width: 16, height: 1)
+                                }
+                                NodeRow(node: row.node, filePath: filePath, editable: editable, mutate: mutate,
+                                        addContext: addContext, keyLookup: lookup, fallbackDocsURL: fallbackDocsURL)
+                            }
+                            .padding(.leading, CGFloat(row.depth) * 16)
+                        }
+                    }
+                }
+                if hideInternalKeys && internalTopLevelCount > 0 {
+                    Divider()
+                    HStack(spacing: 6) {
+                        Image(systemName: "eye.slash")
+                            .font(.system(size: 11))
+                            .foregroundStyle(theme.inkMuted)
+                        Text(L("%d internal keys hidden (caches, counters, timestamps)", internalTopLevelCount))
+                            .font(.caption)
+                            .foregroundStyle(theme.inkMuted)
+                        Spacer()
+                        Button(L("Show internal")) {
+                            hideInternalKeys = false
+                        }
+                        .buttonStyle(.plain)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(theme.accent)
+                        .pointerStyle(.link)
                     }
                 }
             }
@@ -930,17 +1127,25 @@ struct GenericInspector: View {
         }
     }
 
-    private var visibleRows: [VisibleRow] {
+    private func buildRows(lookup: DocsCatalog.KeyLookup) -> (rows: [VisibleRow], internalTopLevelCount: Int) {
         var out: [VisibleRow] = []
         let hasExclusions = !excludedPaths.isEmpty
 
+        func stringKeys(_ segs: [Seg]) -> [String]? {
+            let keys = segs.compactMap { if case .key(let k) = $0 { return k }; return nil }
+            return keys.count == segs.count ? keys : nil
+        }
+
+        func isHiddenInternal(_ segs: [Seg]) -> Bool {
+            guard hideInternalKeys, let keys = stringKeys(segs) else { return false }
+            return lookup.isInternalState(for: keys)
+        }
+
         func hasVisibleContent(segs: [Seg], value: Any) -> Bool {
-            if hasExclusions {
-                let keys = segs.compactMap { if case .key(let k) = $0 { return k }; return nil }
-                if keys.count == segs.count && excludedPaths.contains(keys) { return false }
-            }
+            if isHiddenInternal(segs) { return false }
+            if hasExclusions, let keys = stringKeys(segs), excludedPaths.contains(keys) { return false }
             if let d = value as? [String: Any] {
-                if !hasExclusions || d.isEmpty { return true }
+                if (!hasExclusions && !hideInternalKeys) || d.isEmpty { return true }
                 return d.contains { hasVisibleContent(segs: segs + [.key($0.key)], value: $0.value) }
             }
             return true
@@ -971,10 +1176,15 @@ struct GenericInspector: View {
             }
         }
 
+        var internalCount = 0
         for k in root.keys.sorted() where !excludedKeys.contains(k) {
+            if lookup.isInternalState(for: [k]) {
+                internalCount += 1
+                if hideInternalKeys { continue }
+            }
             appendNode(key: k, value: root[k] ?? NSNull(), segs: [.key(k)], depth: 0)
         }
-        return out
+        return (out, internalCount)
     }
 }
 
@@ -1014,6 +1224,7 @@ struct NodeRow: View {
     let mutate: ((inout [String: Any]) -> Void) -> Void
     var addContext: AddSettingContext? = nil
     var keyLookup: DocsCatalog.KeyLookup? = nil
+    var fallbackDocsURL: URL? = nil
     @Environment(\.layerNotes) private var layerNotes
     @State private var draft: String = ""
     @State private var numberProblem: String?
@@ -1032,6 +1243,7 @@ struct NodeRow: View {
     var body: some View {
         let doc = resolvedDoc()
         let pathText = pathLabel(node.segs)
+        let directDocsURL = doc?.docsURL ?? (node.segs.count == 1 ? fallbackDocsURL : nil)
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 8) {
                 Text(Secrets.displayText(node.label, masking: maskSecrets))
@@ -1040,8 +1252,19 @@ struct NodeRow: View {
                 if let doc {
                     KeyDocButton(doc: doc)
                     DefaultBadge(spec: doc.spec)
+                    if doc.isInternalState {
+                        Text(L("Internal"))
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1.5)
+                            .background(Color.secondary.opacity(0.12), in: Capsule())
+                    }
                 }
                 Spacer(minLength: 0)
+                if let url = directDocsURL {
+                    KeyDocsLink(url: url)
+                }
                 if let addContext, let keyPath, node.value is [String: Any], addContext.hasChildren(for: keyPath) {
                     AddChildSettingButton(prefix: keyPath, catalog: addContext.catalog,
                                           isDefined: addContext.isDefined, add: addContext.add)
@@ -1057,6 +1280,10 @@ struct NodeRow: View {
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+            } else if node.segs.count == 1 {
+                Text(L("Undocumented or internal key."))
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
             }
             if let keyPath, !layerNotes.isEmpty, let note = layerNotes[keyPath.joined(separator: ".")] {
                 LayerNoteView(note: note)

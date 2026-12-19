@@ -454,13 +454,23 @@ struct CommandCenterView: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
                     AgentProductIcon(agent: card.agent, size: 22)
-                    Text(card.displayName)
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(theme.inkPrimary)
-                        .lineLimit(1)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(card.displayName)
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(theme.inkPrimary)
+                            .lineLimit(1)
+                        if let email = card.agent.accountEmail {
+                            Text(email)
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(theme.inkMuted)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                    }
                     Spacer()
                     StatusDot(tone: tone, size: 7)
                 }
+                .help(card.agent.accountEmail.map { "\(card.displayName)\n\($0)" } ?? card.displayName)
 
                 Text("\(L("%d files", card.fileCount)) · \(card.mcpCount) MCP")
                     .font(.system(size: 11))

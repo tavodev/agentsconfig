@@ -26,15 +26,20 @@ enum DocsCatalog {
         var docsURL: URL? = nil
         /// Accepted values from the official reference, when it documents them.
         var spec: SettingSpec? = nil
+        /// Internal runtime state (caches, counters, timestamps, migrations)
+        /// that users rarely edit manually and can be hidden in the UI.
+        var isInternalState: Bool = false
 
         init(_ s: String, es: String? = nil,
              values: [String: String]? = nil, valuesES: [String: String]? = nil,
-             def: String? = nil, docsURL: URL? = nil, spec: SettingSpec? = nil) {
+             def: String? = nil, docsURL: URL? = nil, spec: SettingSpec? = nil,
+             internalState: Bool = false) {
             summary = s; summaryES = es
             self.values = values; self.valuesES = valuesES
             defaultValue = def
             self.docsURL = docsURL
             self.spec = spec
+            self.isInternalState = internalState
         }
 
         @MainActor var localizedSummary: String { Loc.shared.lang == .es ? (summaryES ?? summary) : summary }
@@ -71,10 +76,10 @@ enum DocsCatalog {
         case "\(home)/.claude.json":
             return .init(
                 title: "Claude Code global state",
-                body: "Large file maintained by Claude Code holding global state: known projects, history and —inside the mcpServers key— user-level MCP servers.\n\nIt changes constantly: watched live but without history.",
-                docsURL: nil,
+                body: "Large file maintained by Claude Code holding global state: known projects, history, account metadata and —inside the mcpServers key— user-level MCP servers.\n\nIt changes constantly: watched live but without history.",
+                docsURL: URL(string: "https://code.claude.com/docs/en/settings"),
                 titleES: "Estado global de Claude Code",
-                bodyES: "Archivo grande mantenido por Claude Code con estado global: proyectos conocidos, historial y —dentro de la clave mcpServers— los MCP a nivel usuario.\n\nCambia constantemente: se vigila en vivo pero sin historial."
+                bodyES: "Archivo grande mantenido por Claude Code con estado global: proyectos conocidos, historial, metadatos de cuenta y —dentro de la clave mcpServers— los servidores MCP a nivel usuario.\n\nCambia constantemente: se vigila en vivo pero sin historial."
             )
         case "\(home)/Library/Application Support/Antigravity/User/settings.json":
             return .init(
@@ -101,7 +106,7 @@ enum DocsCatalog {
         case "AGENTS.md":
             return .init(title: "Agent instructions",
                          body: "Conventions read by compatible agents (Codex, OpenCode, Devin…) when working. The cross-agent equivalent of CLAUDE.md.",
-                         docsURL: nil,
+                         docsURL: URL(string: "https://developers.openai.com/codex/guides/agents-md"),
                          titleES: "Instrucciones para agentes",
                          bodyES: "Convenciones leídas por agentes compatibles (Codex, OpenCode, Devin…) al trabajar. Es el equivalente de CLAUDE.md pero cross-agente.")
         case "GEMINI.md":
@@ -122,13 +127,13 @@ enum DocsCatalog {
         case "installed_plugins.json":
             return .init(title: "Installed plugins",
                          body: "Registry of plugins installed by the agent's manager. Normally agent-maintained; edit only to force a specific plugin.",
-                         docsURL: nil,
+                         docsURL: URL(string: "https://code.claude.com/docs/en/plugins"),
                          titleES: "Plugins instalados",
                          bodyES: "Registro de plugins instalados por el gestor del agente. Normalmente lo mantiene el agente; edítalo solo si sabes qué plugin quieres forzar.")
         case "statusline.sh":
             return .init(title: "Status line",
                          body: "Script feeding the agent's status bar. It must print to stdout; errors here surface as an empty status.",
-                         docsURL: nil,
+                         docsURL: URL(string: "https://code.claude.com/docs/en/statusline"),
                          titleES: "Status line",
                          bodyES: "Script que alimenta la barra de estado del agente. Debe imprimir por stdout; errores aquí se ven como status vacío.")
         default:
@@ -202,7 +207,7 @@ enum DocsCatalog {
         (".claude/mcp.json", .init(
             title: "Claude MCP servers (nonstandard)",
             body: "MCP servers for Claude in a nonstandard location. The standard project file is .mcp.json at the project root.",
-            docsURL: nil,
+            docsURL: URL(string: "https://code.claude.com/docs/en/mcp"),
             titleES: "Servidores MCP de Claude (no estándar)",
             bodyES: "Servidores MCP para Claude en una ubicación no estándar. El archivo estándar de proyecto es .mcp.json en la raíz del proyecto."
         )),
@@ -223,14 +228,14 @@ enum DocsCatalog {
         (".codex/hooks.json", .init(
             title: "Codex hooks",
             body: "Scripts Codex runs on lifecycle events (before/after tools, on session start…). Check that the referenced paths exist — broken hooks fail silently.",
-            docsURL: nil,
+            docsURL: URL(string: "https://developers.openai.com/codex/config-reference"),
             titleES: "Hooks de Codex",
             bodyES: "Scripts que Codex ejecuta en eventos del ciclo de vida (antes/después de herramientas, al iniciar sesión…). Revisa que las rutas apuntadas existan — los hooks rotos fallan en silencio."
         )),
         (".gemini/settings.json", .init(
             title: "Gemini CLI settings",
             body: "Gemini CLI preferences: selected authentication, theme, IDE integration, checkpoints and MCP servers.\n\nA project-level copy overrides the user one for the same keys.",
-            docsURL: nil,
+            docsURL: URL(string: "https://geminicli.com/docs/reference/configuration/"),
             titleES: "Ajustes de Gemini CLI",
             bodyES: "Preferencias del CLI de Gemini: autenticación seleccionada, tema, integración con IDE, checkpoints y servidores MCP.\n\nUna copia de proyecto sobrescribe la de usuario para las mismas claves."
         )),
@@ -478,10 +483,31 @@ enum DocsCatalog {
             guard let sourceIndex else { return nil }
             return DocsCatalog.keyDoc(sourceIndex: sourceIndex, keyPath: keyPath)
         }
+        func isInternalState(for keyPath: [String]) -> Bool {
+            guard let sourceIndex, !keyPath.isEmpty else { return false }
+            return DocsCatalog.isInternalStateKey(sourceIndex: sourceIndex, keyPath: keyPath)
+        }
     }
 
     static func keyLookup(for filePath: String) -> KeyLookup {
         KeyLookup(sourceIndex: keySourceIndex(for: filePath))
+    }
+
+    /// True when `keyPath` represents internal runtime state (caches,
+    /// counters, timestamps, migrations) that users rarely edit manually.
+    static func isInternalStateKey(filePath: String, keyPath: [String]) -> Bool {
+        guard let sourceIndex = keySourceIndex(for: filePath), !keyPath.isEmpty else { return false }
+        return isInternalStateKey(sourceIndex: sourceIndex, keyPath: keyPath)
+    }
+
+    fileprivate static func isInternalStateKey(sourceIndex: Int, keyPath: [String]) -> Bool {
+        if let doc = keyDoc(sourceIndex: sourceIndex, keyPath: keyPath) {
+            return doc.isInternalState
+        }
+        guard keySources[sourceIndex].isStateFile else { return false }
+        if keyPath.count == 1 { return true }
+        if keyPath.count == 3 && keyPath[0] == "projects" { return true }
+        return false
     }
 
     private static func keySourceIndex(for filePath: String) -> Int? {
@@ -531,7 +557,7 @@ enum DocsCatalog {
                 doc.defaultValue = curated.defaultValue
             }
             resolved = doc
-        } else if var doc = curated ?? keyPath.last.flatMap({ source.curated[$0] }) {
+        } else if var doc = curated ?? keyPath.last.flatMap({ source.curated[$0] }) ?? source.fallback(keyPath) {
             if doc.docsURL == nil { doc.docsURL = source.url(keyPath) }
             resolved = doc
         } else {
@@ -587,16 +613,25 @@ enum DocsCatalog {
         let curatedPatternIndex: PatternIndex
         /// Entry from the generated official reference, already linked.
         let reference: @Sendable ([String], String) -> (doc: KeyDoc, exact: Bool)?
+        /// Optional classifier for dynamic internal state keys (e.g. `.claude.json`).
+        let fallback: @Sendable ([String]) -> KeyDoc?
+        /// True for volatile runtime state files (`.claude.json`) where
+        /// unrecognized root/project keys are internal client state.
+        let isStateFile: Bool
         /// Best official link for a curated key.
         let url: @Sendable ([String]) -> URL?
 
         init(suffix: String, curated: [String: KeyDoc],
              reference: @escaping @Sendable ([String], String) -> (doc: KeyDoc, exact: Bool)? = { _, _ in nil },
+             fallback: @escaping @Sendable ([String]) -> KeyDoc? = { _ in nil },
+             isStateFile: Bool = false,
              url: @escaping @Sendable ([String]) -> URL?) {
             self.suffix = suffix
             self.curated = curated
             self.curatedPatternIndex = PatternIndex(keys: curated.keys.filter { $0.contains("<") })
             self.reference = reference
+            self.fallback = fallback
+            self.isStateFile = isStateFile
             self.url = url
         }
     }
@@ -609,8 +644,21 @@ enum DocsCatalog {
         suffix: ".codex/config.toml", curated: codexKeys,
         reference: { codexReferenceDoc($0, dotted: $1) },
         url: { _ in codexReferenceURL })
+    private static let claudeSettingsURL = URL(string: "https://code.claude.com/docs/en/settings")
+    private static let claudeMcpURL = URL(string: "https://code.claude.com/docs/en/mcp")
+    private static let antigravitySettingsURL = URL(string: "https://antigravity.google/docs/settings/#antigravity-cli")
+    private static let antigravityMcpURL = URL(string: "https://antigravity.google/docs/mcp/")
+    private static let mcpSpecURL = URL(string: "https://modelcontextprotocol.io/docs/develop/connect-local-servers")
+    private static let cursorMcpURL = URL(string: "https://cursor.com/docs/context/mcp")
     private static let opencodeURL = URL(string: "https://opencode.ai/docs/config/")
     private static let geminiURL = URL(string: "https://geminicli.com/docs/reference/configuration/")
+
+    private static let claudeStateSource = KeySource(
+        suffix: ".claude.json", curated: claudeStateKeys,
+        reference: { claudeReferenceDoc($0, dotted: $1) },
+        fallback: { claudeStateFallbackDoc($0) },
+        isStateFile: true,
+        url: { claudeReferenceURL($0) ?? ($0.first == "mcpServers" ? claudeMcpURL : claudeSettingsURL) })
 
     /// (relative suffix, key table) pairs — same suffix-matching rationale
     /// as `pathSuffixDocs`, so per-key docs apply to project-local files too.
@@ -618,7 +666,10 @@ enum DocsCatalog {
         claudeSource,
         KeySource(suffix: ".claude/settings.local.json", curated: claudeKeys,
                   reference: claudeSource.reference, url: claudeSource.url),
+        claudeStateSource,
         codexSource,
+        KeySource(suffix: ".codex/hooks.json", curated: codexHooksKeys,
+                  url: { _ in codexReferenceURL }),
         KeySource(suffix: "opencode.json", curated: opencodeKeys,
                   reference: { patternReferenceDoc($0, dotted: $1, table: opencodeReference, index: opencodePatternIndex, url: opencodeURL) },
                   url: { _ in opencodeURL }),
@@ -628,6 +679,14 @@ enum DocsCatalog {
         KeySource(suffix: ".gemini/settings.json", curated: geminiKeys,
                   reference: { patternReferenceDoc($0, dotted: $1, table: geminiReference, index: geminiPatternIndex, url: geminiURL) },
                   url: { _ in geminiURL }),
+        KeySource(suffix: ".gemini/antigravity-cli/settings.json", curated: geminiKeys,
+                  url: { _ in antigravitySettingsURL }),
+        KeySource(suffix: ".mcp.json", curated: mcpFileKeys, url: { _ in claudeMcpURL }),
+        KeySource(suffix: ".claude/mcp.json", curated: mcpFileKeys, url: { _ in claudeMcpURL }),
+        KeySource(suffix: ".gemini/config/mcp_config.json", curated: mcpFileKeys, url: { _ in antigravityMcpURL }),
+        KeySource(suffix: ".agents/mcp_config.json", curated: mcpFileKeys, url: { _ in antigravityMcpURL }),
+        KeySource(suffix: ".cursor/mcp.json", curated: mcpFileKeys, url: { _ in cursorMcpURL }),
+        KeySource(suffix: "claude_desktop_config.json", curated: mcpFileKeys, url: { _ in mcpSpecURL }),
     ]
 
     // MARK: Official references (generated tables in DocsCatalogReference.swift)
@@ -999,5 +1058,322 @@ enum DocsCatalog {
         "autoAccept": .init("Auto-accepts actions without asking.",
                             es: "Acepta acciones automáticamente sin preguntar."),
         "hideTips": .init("Hides UI tips.", es: "Oculta los tips de la interfaz."),
+    ]
+
+    // MARK: - Claude Code global state (.claude.json)
+
+    private static let claudeStateKeys: [String: KeyDoc] = [
+        // User-facing preferences & core sections
+        "mcpServers": .init("User-level MCP servers available across every Claude Code project.",
+                            es: "Servidores MCP a nivel usuario disponibles en todos los proyectos de Claude Code.",
+                            docsURL: claudeMcpURL),
+        "projects": .init("Per-project state remembered by Claude Code: trust approvals, allowed tools, project MCP overrides and last session stats.",
+                          es: "Estado por proyecto recordado por Claude Code: aprobaciones de confianza, herramientas permitidas, overrides MCP del proyecto y estadísticas de la última sesión."),
+        "projects.<path>": .init("Saved state and overrides for this project directory.",
+                                 es: "Estado guardado y overrides para esta carpeta de proyecto."),
+        "projects.<path>.allowedTools": .init("Tools permanently approved for this project without asking again.",
+                                              es: "Herramientas aprobadas permanentemente en este proyecto sin volver a preguntar."),
+        "projects.<path>.mcpServers": .init("Local MCP servers configured specifically for this project in user state.",
+                                            es: "Servidores MCP locales configurados específicamente para este proyecto en el estado de usuario.",
+                                            docsURL: claudeMcpURL),
+        "projects.<path>.disabledMcpServers": .init("MCP servers explicitly disabled for this project.",
+                                                    es: "Servidores MCP desactivados explícitamente para este proyecto.",
+                                                    docsURL: claudeMcpURL),
+        "projects.<path>.disabledMcpjsonServers": .init("Servers from the project's `.mcp.json` that you chose to disable.",
+                                                        es: "Servidores del `.mcp.json` del proyecto que decidiste desactivar.",
+                                                        docsURL: claudeMcpURL),
+        "projects.<path>.enabledMcpjsonServers": .init("Servers from the project's `.mcp.json` that you approved to run.",
+                                                       es: "Servidores del `.mcp.json` del proyecto que aprobaste ejecutar.",
+                                                       docsURL: claudeMcpURL),
+        "projects.<path>.hasTrustDialogAccepted": .init("Whether you accepted the workspace trust prompt for this folder.",
+                                                        es: "Indica si aceptaste el diálogo de confianza del espacio de trabajo para esta carpeta."),
+        "projects.<path>.hasTrustDialogBashAccepted": .init("Whether you approved running shell commands in this project's trust dialog.",
+                                                            es: "Indica si aprobaste ejecutar comandos de shell en el diálogo de confianza de este proyecto."),
+        "projects.<path>.hasClaudeMdExternalIncludesApproved": .init("Whether external `@import` files referenced from this project's `CLAUDE.md` were approved.",
+                                                                     es: "Indica si se aprobaron los archivos externos importados con `@import` desde el `CLAUDE.md` de este proyecto."),
+        "projects.<path>.hasClaudeMdExternalIncludesWarningShown": .init("Tracks whether the warning for external `CLAUDE.md` imports was already shown.",
+                                                                         es: "Registra si ya se mostró el aviso sobre imports externos en `CLAUDE.md`.",
+                                                                         internalState: true),
+        "projects.<path>.ignorePatterns": .init("Glob patterns ignored by Claude Code in this project.",
+                                                es: "Patrones glob que Claude Code ignora en este proyecto."),
+        "projects.<path>.mcpContextUris": .init("MCP resource URIs pinned as context for this project.",
+                                                es: "URIs de recursos MCP fijados como contexto para este proyecto.",
+                                                docsURL: claudeMcpURL),
+        "projects.<path>.lastCost": .init("Estimated USD cost of the last Claude Code session in this project (read-only stats).",
+                                          es: "Costo estimado en USD de la última sesión de Claude Code en este proyecto (estadística de solo lectura).",
+                                          internalState: true),
+        "projects.<path>.lastDuration": .init("Wall-clock duration (ms) of the last session in this project.",
+                                              es: "Duración total (ms) de la última sesión en este proyecto.",
+                                              internalState: true),
+        "projects.<path>.lastAPIDuration": .init("Time spent waiting on API responses (ms) in the last session.",
+                                                 es: "Tiempo esperando respuestas de la API (ms) en la última sesión.",
+                                                 internalState: true),
+        "projects.<path>.lastToolDuration": .init("Time spent executing tools (ms) in the last session.",
+                                                  es: "Tiempo ejecutando herramientas (ms) en la última sesión.",
+                                                  internalState: true),
+        "projects.<path>.lastSessionId": .init("Identifier of the most recent session opened in this project.",
+                                               es: "Identificador de la sesión más reciente abierta en este proyecto.",
+                                               internalState: true),
+        "projects.<path>.lastModelUsage": .init("Token and cost breakdown by model for the last session in this project.",
+                                                es: "Desglose de tokens y costo por modelo de la última sesión en este proyecto.",
+                                                internalState: true),
+        "oauthAccount": .init("Signed-in Claude account profile (email, organization, subscription tier). Managed automatically by login.",
+                              es: "Perfil de la cuenta de Claude con sesión iniciada (correo, organización, plan). Lo gestiona automáticamente el inicio de sesión."),
+        "oauthAccount.emailAddress": .init("Email address of the signed-in Claude account.",
+                                           es: "Correo electrónico de la cuenta de Claude con sesión iniciada."),
+        "oauthAccount.displayName": .init("Display name of the signed-in Claude account.",
+                                          es: "Nombre visible de la cuenta de Claude con sesión iniciada."),
+        "oauthAccount.organizationName": .init("Organization name linked to this Claude account.",
+                                               es: "Nombre de la organización asociada a esta cuenta de Claude."),
+        "oauthAccount.organizationRole": .init("Your role inside the linked Claude organization.",
+                                               es: "Tu rol dentro de la organización de Claude asociada."),
+        "oauthAccount.billingType": .init("Billing plan type associated with this account.",
+                                          es: "Tipo de facturación o plan asociado a esta cuenta."),
+        "autoUpdates": .init("Controls whether Claude Code automatically downloads and installs updates.",
+                             es: "Controla si Claude Code descarga e instala actualizaciones automáticamente."),
+        "autoUpdatesProtectedForNative": .init("Protects the native binary installation from legacy npm auto-update changes.",
+                                               es: "Protege la instalación nativa frente a cambios del auto-actualizador legado de npm."),
+        "installMethod": .init("How Claude Code was installed (e.g. `native`, `global`, `local`), used to pick the update mechanism.",
+                               es: "Cómo se instaló Claude Code (p. ej. `native`, `global`, `local`); se usa para elegir el mecanismo de actualización."),
+        "theme": .init("Terminal UI color theme used by Claude Code.",
+                       es: "Tema de colores de la interfaz de terminal usado por Claude Code.",
+                       values: ["dark": "Dark theme", "light": "Light theme", "dark-daltonized": "Dark (colorblind-friendly)", "light-daltonized": "Light (colorblind-friendly)"],
+                       valuesES: ["dark": "Tema oscuro", "light": "Tema claro", "dark-daltonized": "Oscuro (accesible para daltonismo)", "light-daltonized": "Claro (accesible para daltonismo)"]),
+        "verbose": .init("Enables detailed tool output and extra diagnostics in the CLI.",
+                         es: "Activa salida detallada de herramientas y diagnósticos extra en el CLI."),
+        "preferredNotifChannel": .init("Notification channel Claude Code uses when a task finishes or needs input.",
+                                       es: "Canal de notificaciones que usa Claude Code cuando una tarea termina o requiere atención."),
+        "shiftEnterKeyBindingInstalled": .init("Whether the Shift+Enter multiline keybinding has been installed in your terminal.",
+                                               es: "Indica si ya se instaló el atajo Shift+Enter para saltos de línea en tu terminal.",
+                                               internalState: true),
+        "showSpinnerTree": .init("Shows the hierarchical tool/subagent tree inside the terminal spinner.",
+                                 es: "Muestra el árbol jerárquico de herramientas y subagentes en el indicador de progreso."),
+        "diffSidebarOpen": .init("Remembers whether the diff sidebar panel was left open.",
+                                 es: "Recuerda si el panel lateral de diffs quedó abierto."),
+        "deepLinkTerminal": .init("Terminal app preferred when opening `claude://` deep links.",
+                                  es: "Aplicación de terminal preferida al abrir enlaces profundos `claude://`."),
+        "fallbackAvailableWarningThreshold": .init("Remaining quota fraction at which Claude Code warns about model fallback.",
+                                                   es: "Fracción de cuota restante a partir de la cual Claude Code avisa del cambio al modelo de respaldo."),
+        "chromeExtension": .init("Saved state for the Claude in Chrome browser extension integration.",
+                                 es: "Estado guardado de la integración con la extensión de navegador Claude in Chrome.",
+                                 internalState: true),
+        "companion": .init("Local preferences and state for the Claude companion feature.",
+                           es: "Preferencias y estado local de la función companion de Claude.",
+                           internalState: true),
+        "autoModeEnvSetup": .init("Tracks environment preparation done for Auto Mode.",
+                                  es: "Registra la preparación del entorno realizada para el modo automático (Auto Mode).",
+                                  internalState: true),
+        "claudeCodeHints": .init("Preferences and dismissal state for inline Claude Code hints.",
+                                 es: "Preferencias y estado de los avisos y sugerencias de Claude Code.",
+                                 internalState: true),
+        "githubRepoPaths": .init("Local paths mapped to GitHub repositories Claude Code has seen.",
+                                 es: "Rutas locales asociadas a repositorios de GitHub que Claude Code ha detectado.",
+                                 internalState: true),
+        "claudeAiMcpEverConnected": .init("Claude.ai MCP connectors that have connected at least once.",
+                                          es: "Conectores MCP de Claude.ai que se han conectado al menos una vez.",
+                                          docsURL: claudeMcpURL, internalState: true),
+        "mcpNeedsAuthNoticed": .init("MCP servers for which Claude Code has already alerted that authentication is required.",
+                                     es: "Servidores MCP sobre los que Claude Code ya avisó que requieren autenticación.",
+                                     docsURL: claudeMcpURL, internalState: true),
+        "knownAccounts": .init("Accounts previously recognized by this Claude Code installation.",
+                               es: "Cuentas reconocidas previamente por esta instalación de Claude Code.",
+                               internalState: true),
+        // Account / telemetry / internal runtime state
+        "userID": .init("Anonymous local user identifier generated by Claude Code.",
+                        es: "Identificador local anónimo generado por Claude Code.",
+                        internalState: true),
+        "machineID": .init("Anonymous machine identifier used by Claude Code local state.",
+                           es: "Identificador anónimo de equipo usado por el estado local de Claude Code.",
+                           internalState: true),
+        "remoteControlMachineId": .init("Machine identifier used when pairing with Claude Remote Control.",
+                                        es: "Identificador de equipo usado al emparejar con Claude Remote Control.",
+                                        internalState: true),
+        "firstStartTime": .init("Timestamp of the first time Claude Code ran in this home.",
+                                es: "Fecha y hora de la primera vez que se ejecutó Claude Code en este home.",
+                                internalState: true),
+        "numStartups": .init("Total number of times Claude Code has been started.",
+                             es: "Número total de veces que se ha iniciado Claude Code.",
+                             internalState: true),
+        "migrationVersion": .init("Internal schema version of `.claude.json` used for automatic migrations.",
+                                  es: "Versión interna del esquema de `.claude.json` usada para migraciones automáticas.",
+                                  internalState: true),
+        "versionBeforeUpdate": .init("Previous Claude Code version recorded right before the last update.",
+                                     es: "Versión anterior de Claude Code registrada justo antes de la última actualización.",
+                                     internalState: true),
+        "claudeCodeFirstTokenDate": .init("Date when this profile first received a response token from Claude.",
+                                          es: "Fecha en la que este perfil recibió su primer token de respuesta de Claude.",
+                                          internalState: true),
+        "iterm2BackupPath": .init("Backup path of your iTerm2 profile created before configuring Shift+Enter.",
+                                  es: "Ruta de respaldo de tu perfil de iTerm2 creada antes de configurar Shift+Enter.",
+                                  internalState: true),
+        "iterm2It2SetupComplete": .init("Whether iTerm2 keybinding setup has finished.",
+                                        es: "Indica si ya terminó la configuración de atajos de iTerm2.",
+                                        internalState: true),
+        "iterm2SetupInProgress": .init("Temporary flag indicating an iTerm2 keybinding setup is in progress.",
+                                       es: "Indicador temporal de que la configuración de atajos de iTerm2 está en curso.",
+                                       internalState: true),
+        "agentLastUsed": .init("Internal timestamp tracking when each subagent was last used.",
+                               es: "Marca temporal interna que registra cuándo se usó por última vez cada subagente.",
+                               internalState: true),
+        "pluginUsage": .init("Internal usage counters per installed plugin.",
+                             es: "Contadores internos de uso por cada plugin instalado.",
+                             internalState: true),
+        "skillUsage": .init("Internal usage counters per skill.",
+                            es: "Contadores internos de uso por cada skill.",
+                            internalState: true),
+        "toolUsage": .init("Internal usage counters per tool.",
+                           es: "Contadores internos de uso por cada herramienta.",
+                           internalState: true),
+        "tipsHistory": .init("Internal log of CLI tips already shown so they aren't repeated.",
+                             es: "Registro interno de consejos del CLI ya mostrados para no repetirlos.",
+                             internalState: true),
+        "tipsHistoryByCommand": .init("Internal log of command-specific tips already shown.",
+                                      es: "Registro interno de consejos por comando ya mostrados.",
+                                      internalState: true),
+        "tipLifetimeShownCounts": .init("Internal count of how many times each tip has been displayed.",
+                                        es: "Conteo interno de cuántas veces se mostró cada consejo.",
+                                        internalState: true),
+        "announcementImpressions": .init("Internal counter of in-app announcements already displayed.",
+                                         es: "Contador interno de anuncios dentro de la app que ya se mostraron.",
+                                         internalState: true),
+        "seenNotifications": .init("Internal record of notifications you have already seen or dismissed.",
+                                   es: "Registro interno de notificaciones que ya viste o descartaste.",
+                                   internalState: true),
+        "feedbackSurveyState": .init("Internal state tracking when the Claude Code feedback prompt was last shown.",
+                                     es: "Estado interno que controla cuándo se mostró por última vez la encuesta de feedback.",
+                                     internalState: true),
+        "cachedFeatureFlags": .init("Internal cache of remote feature flags fetched by Claude Code. Managed automatically.",
+                                    es: "Caché interna de feature flags remotos descargados por Claude Code. Se gestiona automáticamente.",
+                                    internalState: true),
+        "cachedGrowthBookFeatures": .init("Internal cache of GrowthBook experiment flags fetched by Claude Code. Managed automatically.",
+                                          es: "Caché interna de flags de experimentos GrowthBook descargados por Claude Code. Se gestiona automáticamente.",
+                                          internalState: true),
+        "cachedStatsigGates": .init("Internal cache of Statsig feature gates fetched by Claude Code. Managed automatically.",
+                                    es: "Caché interna de compuertas Statsig descargadas por Claude Code. Se gestiona automáticamente.",
+                                    internalState: true),
+        "cachedDynamicConfigs": .init("Internal cache of remote dynamic configurations. Managed automatically.",
+                                      es: "Caché interna de configuraciones dinámicas remotas. Se gestiona automáticamente.",
+                                      internalState: true),
+        "cachedExperimentData": .init("Internal cache of active client experiments. Managed automatically.",
+                                      es: "Caché interna de experimentos activos del cliente. Se gestiona automáticamente.",
+                                      internalState: true),
+        "cachedExperimentFeatures": .init("Internal list of cached experiment feature names. Managed automatically.",
+                                          es: "Lista interna de nombres de funciones experimentales en caché. Se gestiona automáticamente.",
+                                          internalState: true),
+        "officialMarketplaceAutoInstalled": .init("Indicates whether Claude Code already auto-installed the official plugin marketplace.",
+                                                  es: "Indica si Claude Code ya instaló automáticamente el marketplace oficial de plugins.",
+                                                  internalState: true),
+        "officialMarketplaceAutoInstallAttempted": .init("Indicates whether Claude Code already attempted to auto-install the official plugin marketplace.",
+                                                           es: "Indica si Claude Code ya intentó instalar automáticamente el marketplace oficial de plugins.",
+                                                           internalState: true),
+        "hasCompletedOnboarding": .init("Indicates whether initial Claude Code onboarding has been completed.",
+                                        es: "Indica si ya se completó la configuración inicial (onboarding) de Claude Code.",
+                                        internalState: true),
+        "hasAvailableSubscription": .init("Cached flag indicating whether the signed-in account has an active Claude subscription.",
+                                          es: "Indicador en caché de si la cuenta con sesión iniciada tiene una suscripción activa de Claude.",
+                                          internalState: true),
+        "isQualifiedForDataSharing": .init("Cached eligibility flag for Claude data-sharing settings.",
+                                           es: "Indicador en caché de elegibilidad para las opciones de compartir datos de Claude.",
+                                           internalState: true),
+        "hasOpusPlanDefault": .init("Tracks whether the Opus plan default was enabled for this profile.",
+                                    es: "Registra si se activó el plan Opus por defecto para este perfil.",
+                                    internalState: true),
+        "hasRemoteEnvironment": .init("Tracks whether a Claude remote environment has been detected for this profile.",
+                                      es: "Registra si se ha detectado un entorno remoto de Claude para este perfil.",
+                                      internalState: true),
+        "penguinModeOrgEnabled": .init("Cached organization capability flag managed automatically by Claude Code.",
+                                       es: "Indicador en caché de una capacidad de la organización gestionado automáticamente por Claude Code.",
+                                       internalState: true),
+    ]
+
+    /// Classifies dynamic internal state keys in `.claude.json` so caches,
+    /// timestamps, migrations and UI counters are explained honestly instead
+    /// of appearing blank.
+    private static func claudeStateFallbackDoc(_ keyPath: [String]) -> KeyDoc? {
+        guard let key = keyPath.last, !key.isEmpty else { return nil }
+        let lower = key.lowercased()
+        if lower.hasPrefix("cached") || lower.hasSuffix("cache") || lower.contains("cacheslots") {
+            return .init("Internal cache maintained automatically by Claude Code. Normally no need to edit manually.",
+                         es: "Caché interna mantenida automáticamente por Claude Code. Normalmente no hace falta editarla a mano.",
+                         docsURL: claudeSettingsURL, internalState: true)
+        }
+        if lower.contains("migration") || lower.hasSuffix("movedone") || lower.hasPrefix("unpin") {
+            return .init("Internal one-time migration marker recorded by Claude Code when upgrading settings.",
+                         es: "Marcador interno de migración única registrado por Claude Code al actualizar ajustes.",
+                         docsURL: claudeSettingsURL, internalState: true)
+        }
+        if lower.hasSuffix("count") || lower.hasSuffix("counts") || lower.hasSuffix("impressions")
+            || lower.hasSuffix("streak") || lower.hasSuffix("declines") || lower.hasSuffix("noted") {
+            return .init("Internal usage or UI counter tracked automatically by Claude Code.",
+                         es: "Contador interno de uso o interfaz registrado automáticamente por Claude Code.",
+                         docsURL: claudeSettingsURL, internalState: true)
+        }
+        if lower.hasSuffix("at") || lower.hasSuffix("timestamp") || lower.hasSuffix("lastchecked")
+            || lower.hasSuffix("lastfetched") || lower.hasSuffix("lastseen") || lower.hasPrefix("last") {
+            return .init("Internal timestamp or last-seen state maintained automatically by Claude Code.",
+                         es: "Marca temporal o último estado visto mantenido automáticamente por Claude Code.",
+                         docsURL: claudeSettingsURL, internalState: true)
+        }
+        if lower.hasPrefix("has") || lower.hasSuffix("dismissed") || lower.hasSuffix("seen")
+            || lower.hasSuffix("seenkey") || lower.hasSuffix("pushkey") {
+            return .init("Internal onboarding, hint or dialog state remembered automatically by Claude Code.",
+                         es: "Estado interno de onboarding, sugerencia o diálogo recordado automáticamente por Claude Code.",
+                         docsURL: claudeSettingsURL, internalState: true)
+        }
+        return nil
+    }
+
+    // MARK: - Standalone MCP & Codex hooks files
+
+    private static let mcpFileKeys: [String: KeyDoc] = [
+        "mcpServers": .init("Map of MCP servers exposed to the agent (`name` → launch command or remote URL).",
+                            es: "Mapa de servidores MCP expuestos al agente (`nombre` → comando de arranque o URL remota)."),
+        "mcpServers.<name>": .init("Configuration for this MCP server.",
+                                   es: "Configuración para este servidor MCP."),
+        "command": .init("Executable launched to run a local stdio MCP server (e.g. `npx`, `uvx`, `node`).",
+                         es: "Ejecutable lanzado para correr un servidor MCP local por stdio (p. ej. `npx`, `uvx`, `node`)."),
+        "args": .init("Command-line arguments passed to the MCP server executable.",
+                      es: "Argumentos de línea de comandos pasados al ejecutable del servidor MCP."),
+        "env": .init("Environment variables injected into the MCP server process (avoid hardcoding secrets; prefer `${VAR}`).",
+                     es: "Variables de entorno inyectadas al proceso del servidor MCP (evita secretos literales; usa `${VAR}`)."),
+        "url": .init("Remote HTTP or SSE endpoint URL for a networked MCP server.",
+                     es: "URL del endpoint remoto HTTP o SSE para un servidor MCP en red."),
+        "serverUrl": .init("Remote endpoint URL for this MCP server.",
+                           es: "URL del endpoint remoto para este servidor MCP."),
+        "type": .init("Transport protocol used to talk to the MCP server (`stdio`, `http`, `sse`).",
+                      es: "Protocolo de transporte usado para comunicarse con el servidor MCP (`stdio`, `http`, `sse`)."),
+        "headers": .init("HTTP headers sent when connecting to a remote MCP server.",
+                         es: "Cabeceras HTTP enviadas al conectarse a un servidor MCP remoto."),
+        "cwd": .init("Working directory used when launching this local MCP server.",
+                     es: "Directorio de trabajo usado al lanzar este servidor MCP local."),
+        "disabled": .init("When `true`, skips starting this MCP server without removing its definition.",
+                          es: "Cuando es `true`, omite iniciar este servidor MCP sin borrar su definición."),
+        "enabled": .init("Controls whether this MCP server is active.",
+                         es: "Controla si este servidor MCP está activo."),
+    ]
+
+    private static let codexHooksKeys: [String: KeyDoc] = [
+        "hooks": .init("Lifecycle hooks executed by Codex around tool calls, prompts and session boundaries.",
+                       es: "Hooks del ciclo de vida ejecutados por Codex alrededor de llamadas a herramientas, prompts y límites de sesión."),
+        "hooks.PreToolUse": .init("Runs before a tool executes; can inspect or block the call.",
+                                  es: "Se ejecuta antes de una herramienta; puede inspeccionar o bloquear la llamada."),
+        "hooks.PostToolUse": .init("Runs right after a tool finishes.",
+                                   es: "Se ejecuta justo después de que termine una herramienta."),
+        "hooks.SessionStart": .init("Runs when a Codex session starts.",
+                                    es: "Se ejecuta cuando inicia una sesión de Codex."),
+        "hooks.SessionEnd": .init("Runs when a Codex session ends.",
+                                  es: "Se ejecuta cuando termina una sesión de Codex."),
+        "hooks.UserPromptSubmit": .init("Runs when the user submits a prompt.",
+                                        es: "Se ejecuta cuando el usuario envía un prompt."),
+        "hooks.Stop": .init("Runs when the agent finishes its turn.",
+                            es: "Se ejecuta cuando el agente termina su turno."),
+        "matcher": .init("Pattern restricting which tool or event triggers this hook.",
+                         es: "Patrón que restringe qué herramienta o evento dispara este hook."),
+        "command": .init("Shell command executed when the hook triggers.",
+                         es: "Comando de shell ejecutado cuando se dispara el hook."),
+        "type": .init("Hook execution type (typically `command`).",
+                      es: "Tipo de ejecución del hook (normalmente `command`)."),
+        "timeout": .init("Maximum time allowed before the hook command is aborted.",
+                         es: "Tiempo máximo permitido antes de abortar el comando del hook."),
     ]
 }

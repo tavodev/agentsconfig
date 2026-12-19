@@ -1921,10 +1921,14 @@ final class ConfigStore {
         guard let def = definitions[agentID],
               let idx = agents.firstIndex(where: { $0.id == agentID }) else { return }
         let oldPaths = Set(agents[idx].files.map(\.path))
+        let refreshedEmail = OrcaIntegration.isOrcaAgentID(def.id)
+            ? OrcaIntegration.accountEmail(forAgentID: def.id, homePath: agents[idx].detectionPath)
+            : agents[idx].accountEmail
         let updated = Agent(
             id: def.id, name: agents[idx].name, symbol: def.symbol, color: def.color,
             files: AgentRegistry.resolveFiles(def).map { applyingDocumentDiagnostics($0) }, detectionPath: agents[idx].detectionPath,
-            notes: def.notes, projectRoot: agents[idx].projectRoot, submodulePath: agents[idx].submodulePath
+            notes: def.notes, projectRoot: agents[idx].projectRoot, submodulePath: agents[idx].submodulePath,
+            accountEmail: refreshedEmail
         )
         agents[idx] = updated
         rebuildFileIndex()

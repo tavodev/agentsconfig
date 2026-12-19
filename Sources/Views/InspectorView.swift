@@ -59,6 +59,9 @@ struct FileInspectorView: View {
             Text(path.replacingOccurrences(of: AppPaths.home, with: "~"))
                 .font(.callout.monospaced()).textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
+            if let email = store.ownerAgents(for: path).first?.accountEmail {
+                metaRow(L("Account"), email)
+            }
             metaRow(L("Format"), file.format.badge)
             metaRow(L("Role"), L(file.role.label))
             metaRow(L("Size"), ByteCountFormatter.string(fromByteCount: file.size, countStyle: .file))

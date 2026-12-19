@@ -7,6 +7,7 @@ struct TOMLScalarEditingView: View {
     let text: String
     var precomputed: TOMLScalarEditor.Inspection? = nil
     var keyLookup: DocsCatalog.KeyLookup? = nil
+    var fallbackDocsURL: URL? = nil
     @Environment(ConfigStore.self) private var store
 
     var body: some View {
@@ -14,7 +15,13 @@ struct TOMLScalarEditingView: View {
         let inspection = precomputed ?? (try? TOMLScalarEditor.inspect(text))
         Card {
             VStack(alignment: .leading, spacing: 12) {
-                Text(L("Edit TOML values")).font(.headline)
+                HStack {
+                    Text(L("Edit TOML values")).font(.headline)
+                    Spacer()
+                    if let url = fallbackDocsURL {
+                        KeyDocsLink(url: url, compact: false)
+                    }
+                }
                 Text(L("Edit existing text, boolean, numeric and text-list values here, or add documented settings with Add setting. Comments and surrounding formatting are preserved. Use Source for dates, tables and lists with comments."))
                     .font(.callout).foregroundStyle(.secondary)
                 if let inspection {
@@ -24,10 +31,12 @@ struct TOMLScalarEditingView: View {
                     }
                     LazyVStack(alignment: .leading, spacing: 12) {
                         ForEach(Array(inspection.fields.prefix(200))) { field in
-                            TOMLScalarValueRow(path: path, sourceText: text, field: field, keyLookup: lookup)
+                            TOMLScalarValueRow(path: path, sourceText: text, field: field,
+                                               keyLookup: lookup, fallbackDocsURL: fallbackDocsURL)
                         }
                         ForEach(Array(inspection.stringLists.prefix(100))) { list in
-                            TOMLListRow(path: path, sourceText: text, field: list, keyLookup: lookup)
+                            TOMLListRow(path: path, sourceText: text, field: list,
+                                        keyLookup: lookup, fallbackDocsURL: fallbackDocsURL)
                         }
                     }
                     if inspection.fields.count > 200 {
@@ -48,6 +57,7 @@ private struct TOMLScalarValueRow: View {
     let sourceText: String
     let field: TOMLScalarEditor.Field
     let keyLookup: DocsCatalog.KeyLookup
+    let fallbackDocsURL: URL?
     let controlID: String
     @Environment(ConfigStore.self) private var store
     @Environment(\.layerNotes) private var layerNotes
@@ -55,11 +65,13 @@ private struct TOMLScalarValueRow: View {
     @State private var draft: String
     @State private var error: String?
 
-    init(path: String, sourceText: String, field: TOMLScalarEditor.Field, keyLookup: DocsCatalog.KeyLookup) {
+    init(path: String, sourceText: String, field: TOMLScalarEditor.Field,
+         keyLookup: DocsCatalog.KeyLookup, fallbackDocsURL: URL? = nil) {
         self.path = path
         self.sourceText = sourceText
         self.field = field
         self.keyLookup = keyLookup
+        self.fallbackDocsURL = fallbackDocsURL
         self.controlID = SnapshotStore.sha256(field.label)
         _draft = State(initialValue: field.value.text)
     }
@@ -79,6 +91,7 @@ private struct TOMLScalarValueRow: View {
 
     var body: some View {
         let doc = keyLookup.doc(for: field.path)
+        let directDocsURL = doc?.docsURL ?? fallbackDocsURL
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text(displayLabel).font(.callout.monospaced()).textSelection(.enabled)
@@ -87,6 +100,9 @@ private struct TOMLScalarValueRow: View {
                     DefaultBadge(spec: doc.spec)
                 }
                 Spacer()
+                if let url = directDocsURL {
+                    KeyDocsLink(url: url)
+                }
                 Text(L(kindLabel)).font(.caption).foregroundStyle(.secondary)
                 if let doc, doc.spec != nil {
                     ResetToDefaultButton(spec: doc.spec) { reset() }
@@ -97,6 +113,9 @@ private struct TOMLScalarValueRow: View {
                 Text(doc.attributedSummary)
                     .font(.callout).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text(L("Undocumented or internal key."))
+                    .font(.caption).foregroundStyle(.tertiary)
             }
             if !layerNotes.isEmpty, let note = layerNotes[field.path.joined(separator: ".")] {
                 LayerNoteView(note: note)
@@ -176,6 +195,7 @@ private struct TOMLListRow: View {
     let sourceText: String
     let field: TOMLScalarEditor.ListField
     let keyLookup: DocsCatalog.KeyLookup
+    var fallbackDocsURL: URL? = nil
     @Environment(ConfigStore.self) private var store
     @Environment(\.layerNotes) private var layerNotes
     @State private var error: String?
@@ -186,11 +206,15 @@ private struct TOMLListRow: View {
 
     var body: some View {
         let doc = keyLookup.doc(for: field.path)
+        let directDocsURL = doc?.docsURL ?? fallbackDocsURL
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text(field.label).font(.callout.monospaced()).textSelection(.enabled)
                 if let doc { KeyDocButton(doc: doc) }
                 Spacer()
+                if let url = directDocsURL {
+                    KeyDocsLink(url: url)
+                }
                 Text(L("list")).font(.caption).foregroundStyle(.secondary)
                 if let doc, doc.spec != nil {
                     ResetToDefaultButton(spec: doc.spec) { apply { try TOMLScalarEditor.removing(in: $0, path: field.path) } }
@@ -201,6 +225,9 @@ private struct TOMLListRow: View {
                 Text(doc.attributedSummary)
                     .font(.callout).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text(L("Undocumented or internal key."))
+                    .font(.caption).foregroundStyle(.tertiary)
             }
             if !layerNotes.isEmpty, let note = layerNotes[field.path.joined(separator: ".")] {
                 LayerNoteView(note: note)

@@ -65,7 +65,10 @@ struct CommandPaletteView: View {
             return agent.projectRoot == nil || agent.projectRoot == store.activeProjectRoot
         }
         guard !query.isEmpty else { return Array(list.prefix(6)) }
-        return list.filter { $0.name.localizedCaseInsensitiveContains(query) }.prefix(8).map { $0 }
+        return list.filter {
+            $0.name.localizedCaseInsensitiveContains(query)
+                || ($0.accountEmail?.localizedCaseInsensitiveContains(query) ?? false)
+        }.prefix(8).map { $0 }
     }
 
     var body: some View {
@@ -131,7 +134,9 @@ struct CommandPaletteView: View {
                         section(L("Agents")) {
                             ForEach(matchingAgents) { agent in
                                 let scopeTag = agent.projectRoot.map { store.projectLabel($0) } ?? L("Global")
-                                paletteRow(icon: "cpu", title: agent.shortDisplayName, subtitle: "\(scopeTag) · \(L("%d files", agent.files.filter { store.listsFile($0) }.count))", trailing: agent.issueCount > 0 ? "\(agent.issueCount)" : nil) {
+                                let subtitle = [agent.accountEmail, scopeTag, L("%d files", agent.files.filter { store.listsFile($0) }.count)]
+                                    .compactMap { $0 }.joined(separator: " · ")
+                                paletteRow(icon: "cpu", title: agent.shortDisplayName, subtitle: subtitle, trailing: agent.issueCount > 0 ? "\(agent.issueCount)" : nil) {
                                     store.selectedAgentID = agent.id
                                     store.selectedPath = agent.files.first(where: { store.listsFile($0) })?.path
                                     dismiss()

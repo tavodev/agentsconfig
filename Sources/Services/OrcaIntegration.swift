@@ -33,6 +33,9 @@ enum OrcaIntegration {
         /// Account folder name, or nil for the shared Codex runtime home.
         var account: String?
         var selected: Bool
+        /// Account email read from `.claude.json` (`oauthAccount.emailAddress`)
+        /// or the `email` claim of Codex's `auth.json` `id_token` JWT.
+        var accountEmail: String? = nil
     }
 
     /// Orca homes present on disk, in a stable order.
@@ -49,10 +52,14 @@ enum OrcaIntegration {
         }
         var out: [Home] = subfolders("claude-profiles").map { account in
             let path = root + "/claude-profiles/" + account + "/home"
-            return Home(kind: .claude, path: path, account: account, selected: isSelectedClaudeHome(path, root: root))
+            return Home(kind: .claude, path: path, account: account,
+                        selected: isSelectedClaudeHome(path, root: root),
+                        accountEmail: accountEmail(kind: .claude, homePath: path, account: account))
         }
-        out += subfolders("codex-accounts").map {
-            Home(kind: .codex, path: root + "/codex-accounts/" + $0 + "/home", account: $0, selected: false)
+        out += subfolders("codex-accounts").map { account in
+            let path = root + "/codex-accounts/" + account + "/home"
+            return Home(kind: .codex, path: path, account: account, selected: false,
+                        accountEmail: accountEmail(kind: .codex, homePath: path, account: account))
         }
         let runtime = root + "/codex-runtime-home/home"
         var isDir: ObjCBool = false
@@ -83,6 +90,7 @@ enum OrcaIntegration {
                 return source
             }
             def.notes = notes(for: home)
+            def.accountEmail = home.accountEmail
             return def
         }
     }

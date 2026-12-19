@@ -99,11 +99,12 @@ struct EditorView: View {
 
     private func header(path: String) -> some View {
         @Bindable var store = store
+        let fileDoc = DocsCatalog.fileDoc(for: path)
         return HStack(alignment: .center, spacing: 12) {
             modePicker
             Spacer(minLength: 8)
             HStack(spacing: 6) {
-                if let fd = DocsCatalog.fileDoc(for: path) {
+                if let fd = fileDoc {
                     FileDocButton(doc: fd)
                 }
                 Text(fileContext(path))
@@ -112,6 +113,17 @@ struct EditorView: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .accessibilityIdentifier("editor-context")
+            }
+            if let docsURL = fileDoc?.docsURL {
+                Link(destination: docsURL) {
+                    Label(L("Official docs"), systemImage: "arrow.up.right.square")
+                        .font(.system(size: 12, weight: .medium))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .pointerStyle(.link)
+                .help(docsURL.absoluteString)
+                .accessibilityIdentifier("file-official-docs")
             }
             mcpAction(path)
             Button {
@@ -189,9 +201,12 @@ struct EditorView: View {
             return path.replacingOccurrences(of: AppPaths.home, with: "~")
         }
         let name = owners.map { $0.name.components(separatedBy: " (").first ?? $0.name }.joined(separator: " / ")
-        guard let project = agent.projectRoot else { return name + " · " + L("Global") }
-        return [name, L("Project") + " " + URL(fileURLWithPath: project).lastPathComponent,
-                agent.submodulePath ?? L("Project root")].joined(separator: " · ")
+        let emailPart = owners.count == 1 ? agent.accountEmail : nil
+        guard let project = agent.projectRoot else {
+            return [name, emailPart, L("Global")].compactMap { $0 }.joined(separator: " · ")
+        }
+        return [name, emailPart, L("Project") + " " + URL(fileURLWithPath: project).lastPathComponent,
+                agent.submodulePath ?? L("Project root")].compactMap { $0 }.joined(separator: " · ")
     }
 
     // MARK: banners
@@ -572,7 +587,14 @@ private struct AgentFileStrip: View {
                     Text(agent.shortDisplayName)
                         .font(.system(size: 12.5, weight: .bold))
                         .foregroundStyle(theme.inkPrimary)
+                    if let email = agent.accountEmail {
+                        Text(email)
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(theme.inkMuted)
+                            .lineLimit(1)
+                    }
                 }
+                .help(agent.accountEmail.map { "\(agent.shortDisplayName) · \($0)" } ?? agent.shortDisplayName)
                 .padding(.trailing, 6)
 
                 ForEach(primaryFiles) { file in

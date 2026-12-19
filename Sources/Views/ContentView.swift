@@ -629,6 +629,13 @@ private struct ControlPlaneSidebar: View {
         let label = isOrca
             ? SidebarGrouping.displayName(agent.name, id: agent.id, nested: true) + (isSelectedOrca ? " · " + L("active") : "")
             : agent.shortDisplayName
+        let tooltip: String = {
+            if let email = agent.accountEmail {
+                let title = isSelectedOrca ? "\(agent.name) · \(L("active"))" : agent.name
+                return "\(title)\n\(email)"
+            }
+            return isSelectedOrca ? "\(agent.name) · \(L("active"))" : agent.name
+        }()
 
         return Button {
             store.selectedAgentID = agent.id
@@ -639,11 +646,26 @@ private struct ControlPlaneSidebar: View {
                     StatusDot(tone: dotTone, size: 7)
                         .frame(width: 14)
                 }
-                Text(label)
-                    .font(.system(size: nested ? 12 : 12.5, weight: active ? .semibold : .medium, design: isOrca ? .monospaced : .default))
-                    .foregroundStyle(active ? theme.inkPrimary : (nested ? theme.inkMuted : theme.inkSecondary))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                if isOrca, let email = agent.accountEmail {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(label)
+                            .font(.system(size: 12, weight: active ? .semibold : .medium, design: .monospaced))
+                            .foregroundStyle(active ? theme.inkPrimary : theme.inkMuted)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        Text(email)
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(theme.inkMuted)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                } else {
+                    Text(label)
+                        .font(.system(size: nested ? 12 : 12.5, weight: active ? .semibold : .medium, design: isOrca ? .monospaced : .default))
+                        .foregroundStyle(active ? theme.inkPrimary : (nested ? theme.inkMuted : theme.inkSecondary))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
                 Spacer(minLength: 4)
                 if isSelectedOrca {
                     StatusDot(tone: .accent, size: 6)
@@ -662,6 +684,7 @@ private struct ControlPlaneSidebar: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .help(tooltip)
         .accessibilityIdentifier("agent-row:\(agent.id)")
         .contextMenu {
             Button(L("Open folder in Finder")) {

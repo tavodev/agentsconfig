@@ -6,7 +6,10 @@ import Foundation
 /// `ClaudeProfileRouter.pointerPath` in `claude-profile-router.ts`).
 ///
 /// Never reads Orca's settings store (`orca-data.json` / SQLite, which also
-/// holds sealed secrets) nor any credential file, so two things stay unknown:
+/// holds sealed secrets) nor exposes any credentials. For Codex account homes,
+/// only the non-secret `email` claim of `tokens.id_token` in `auth.json` is
+/// decoded in memory for display; `auth.json` is never listed, cached, or
+/// snapshotted. Two things stay unknown:
 /// - whether a `claude-profiles/<id>` folder still belongs to a registered
 ///   account (the registry is `claudeManagedAccounts` in that store; Orca
 ///   itself keeps retired Codex homes on disk), so no profile is marked
@@ -123,5 +126,83 @@ extension OrcaIntegration {
     /// as in the agent name) or "runtime".
     static func accountLabel(_ home: Home) -> String {
         home.account.map { String($0.prefix(8)) } ?? "runtime"
+    }
+
+    // MARK: - Account email (display only)
+
+    /// Account email associated with an Orca home, for display only:
+    /// - Claude Code: `oauthAccount.emailAddress` from `<home>/.claude.json`.
+    /// - Codex account home: `email` claim from the `tokens.id_token` JWT in
+    ///   `<home>/auth.json` (the file is never listed, stored, or exposed).
+    /// Returns `nil` for the shared Codex runtime home or when unavailable.
+    static func accountEmail(kind: Kind, homePath: String, account: String?) -> String? {
+        guard account != nil else { return nil }
+        switch kind {
+        case .claude:
+            guard let text = try? Parsers.readText(at: homePath + "/.claude.json",
+                                                   limit: Parsers.maximumBackgroundBytes),
+                  text.contains("oauthAccount") else { return nil }
+            return claudeAccountEmail(fromJSONData: Data(text.utf8))
+        case .codex:
+            guard let text = try? Parsers.readText(at: homePath + "/auth.json",
+                                                   limit: 256 * 1024),
+                  text.contains("id_token") else { return nil }
+            return codexAccountEmail(fromAuthJSONData: Data(text.utf8))
+        }
+    }
+
+    static func accountEmail(forAgentID agentID: String, homePath: String) -> String? {
+        guard let range = agentID.range(of: idPrefix) else { return nil }
+        let suffix = String(agentID[range.upperBound...])
+        guard !suffix.isEmpty, suffix != "runtime" else { return nil }
+        let kind: Kind
+        if agentID.hasPrefix("claude-code") { kind = .claude }
+        else if agentID.hasPrefix("codex") { kind = .codex }
+        else { return nil }
+        return accountEmail(kind: kind, homePath: homePath, account: suffix)
+    }
+
+    static func claudeAccountEmail(fromJSONData data: Data) -> String? {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let account = root["oauthAccount"] as? [String: Any],
+              let email = account["emailAddress"] as? String else { return nil }
+        return sanitizeEmail(email)
+    }
+
+    /// Reads only the `email` claim from `tokens.id_token` inside a Codex
+    /// `auth.json` payload; ignores every other key and never retains tokens.
+    static func codexAccountEmail(fromAuthJSONData data: Data) -> String? {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let tokens = root["tokens"] as? [String: Any],
+              let idToken = tokens["id_token"] as? String else { return nil }
+        return jwtEmailClaim(from: idToken)
+    }
+
+    /// Extracts the `email` claim from the payload segment of a JWT without
+    /// inspecting the header or signature.
+    static func jwtEmailClaim(from token: String) -> String? {
+        let segments = token.split(separator: ".", omittingEmptySubsequences: false)
+        guard segments.count == 3, !segments[1].isEmpty else { return nil }
+        var base64 = segments[1]
+            .replacingOccurrences(of: "-", with: "+")
+            .replacingOccurrences(of: "_", with: "/")
+        let remainder = base64.count % 4
+        if remainder == 1 { return nil }
+        if remainder > 0 { base64 += String(repeating: "=", count: 4 - remainder) }
+        guard let payloadData = Data(base64Encoded: base64),
+              let payload = try? JSONSerialization.jsonObject(with: payloadData) as? [String: Any],
+              let email = payload["email"] as? String else { return nil }
+        return sanitizeEmail(email)
+    }
+
+    private static func sanitizeEmail(_ raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.count <= 254 else { return nil }
+        guard !trimmed.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F || $0 == " " }) else {
+            return nil
+        }
+        let parts = trimmed.split(separator: "@", omittingEmptySubsequences: false)
+        guard parts.count == 2, !parts[0].isEmpty, !parts[1].isEmpty else { return nil }
+        return trimmed
     }
 }

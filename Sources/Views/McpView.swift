@@ -448,6 +448,13 @@ struct McpAgentCard: View {
                     AgentProductIcon(agent: agent, size: 16)
                     Text(OrcaIntegration.isOrcaAgentID(entry.agentID) ? entry.agentName : agent.name)
                         .font(.system(size: 13, weight: .semibold))
+                    if OrcaIntegration.isOrcaAgentID(entry.agentID),
+                       let email = store.agents.first(where: { $0.id == entry.agentID })?.accountEmail {
+                        Text(email)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
                     Text(L(entry.scope)).font(.caption).foregroundStyle(.secondary)
                     if let origin = store.orcaMcpOrigin(entry) { McpOrcaOriginBadge(origin: origin) }
                     if let compared = store.comparedMcpSources.first(where: { $0.id == entry.id }) {

@@ -120,5 +120,72 @@ struct DocsCatalogTests {
         #expect(DocsCatalog.fileDoc(for: "/Users/fixture/repo/README.md") == nil)
         #expect(DocsCatalog.keyDoc(filePath: "/Users/fixture/repo/.codex/config.toml", keyPath: ["totally_unknown_key"]) == nil)
     }
+
+    @Test func claudeGlobalStateAndStandaloneMcpFilesHaveDocsAndOfficialLinks() throws {
+        let env = try TestEnvironment(); defer { env.teardown() }
+        let claudeState = env.path(".claude.json")
+        let fileDoc = try #require(DocsCatalog.fileDoc(for: claudeState))
+        #expect(fileDoc.docsURL != nil)
+
+        // Official settings keys inside .claude.json link to their reference anchor.
+        let notif = try #require(DocsCatalog.keyDoc(filePath: claudeState, keyPath: ["agentPushNotifEnabled"]))
+        #expect(notif.summaryES != nil)
+        #expect(notif.docsURL?.fragment == "agentpushnotifenabled")
+
+        // Curated .claude.json keys and per-project subkeys resolve with Spanish docs and URLs.
+        let updates = try #require(DocsCatalog.keyDoc(filePath: claudeState, keyPath: ["autoUpdates"]))
+        #expect(updates.summaryES != nil && updates.docsURL != nil)
+        let projTrust = try #require(DocsCatalog.keyDoc(filePath: claudeState, keyPath: ["projects", "/tmp/demo", "hasTrustDialogAccepted"]))
+        #expect(projTrust.summaryES != nil && projTrust.docsURL != nil)
+
+        // Internal cache/counter/timestamp keys get honest fallback descriptions in .claude.json.
+        let cache = try #require(DocsCatalog.keyDoc(filePath: claudeState, keyPath: ["additionalModelCostsCache"]))
+        #expect(cache.summaryES != nil && cache.docsURL != nil)
+        let answered = try #require(DocsCatalog.keyDoc(filePath: claudeState, keyPath: ["additionalModelOptionsAnsweredAt"]))
+        #expect(answered.summaryES != nil && answered.docsURL != nil)
+        let count = try #require(DocsCatalog.keyDoc(filePath: claudeState, keyPath: ["autoPermissionsNotificationCount"]))
+        #expect(count.summaryES != nil && count.docsURL != nil)
+
+        // Standalone MCP and Codex hooks files also get key docs and links.
+        let mcpCmd = try #require(DocsCatalog.keyDoc(filePath: "/Users/fixture/repo/.mcp.json", keyPath: ["mcpServers", "github", "command"]))
+        #expect(mcpCmd.summaryES != nil && mcpCmd.docsURL != nil)
+        let codexHook = try #require(DocsCatalog.keyDoc(filePath: "/Users/fixture/.codex/hooks.json", keyPath: ["hooks", "PreToolUse"]))
+        #expect(codexHook.summaryES != nil && codexHook.docsURL != nil)
+    }
+
+    @Test func internalStateKeysAreSeparatedFromEditableSettings() throws {
+        let env = try TestEnvironment(); defer { env.teardown() }
+        let claudeState = env.path(".claude.json")
+        let orcaState = env.path("Library/Application Support/orca/claude-profiles/acct-0001/home/.claude.json")
+
+        for path in [claudeState, orcaState] {
+            // Real user settings stay visible.
+            for editable in [
+                ["agentPushNotifEnabled"], ["autoConnectIde"], ["autoUpdates"],
+                ["remoteControlAtStartup"], ["theme"], ["projects"],
+                ["projects", "/tmp/demo", "allowedTools"],
+                ["projects", "/tmp/demo", "hasTrustDialogAccepted"],
+                ["oauthAccount"],
+            ] {
+                #expect(!DocsCatalog.isInternalStateKey(filePath: path, keyPath: editable), "should stay visible: \(editable)")
+            }
+            // Internal caches, timestamps, counters, migrations and unrecognized state keys can be hidden.
+            for internalKey in [
+                ["additionalModelCostsCache"], ["additionalModelOptionsAnsweredAt"],
+                ["agentLastUsed"], ["announcementImpressions"], ["apiCreditLinkStatusCache"],
+                ["autoCompactWindowsCache"], ["autoModeEnvSetup"], ["cachedFeatureFlags"],
+                ["numStartups"], ["tipsHistory"], ["someFutureInternalFlag"],
+                ["projects", "/tmp/demo", "lastCost"],
+                ["projects", "/tmp/demo", "lastFpsAverage"],
+            ] {
+                #expect(DocsCatalog.isInternalStateKey(filePath: path, keyPath: internalKey), "should be internal: \(internalKey)")
+            }
+        }
+
+        // Regular config files never treat unknown keys as internal state.
+        #expect(!DocsCatalog.isInternalStateKey(filePath: "/Users/fixture/.claude/settings.json", keyPath: ["model"]))
+        #expect(!DocsCatalog.isInternalStateKey(filePath: "/Users/fixture/.claude/settings.json", keyPath: ["someCustomFutureSetting"]))
+        #expect(!DocsCatalog.isInternalStateKey(filePath: "/Users/fixture/.codex/config.toml", keyPath: ["totally_unknown_key"]))
+    }
 }
 }

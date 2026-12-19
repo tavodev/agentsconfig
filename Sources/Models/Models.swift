@@ -90,6 +90,8 @@ struct AgentDefinition {
     var localSources: [ConfigSource] = []
     var mcpDestinationPaths: [String] = []
     var notes: String? = nil
+    /// Associated account email for display only (e.g. Orca per-account homes).
+    var accountEmail: String? = nil
 }
 
 // MARK: - Resolved runtime models
@@ -143,6 +145,8 @@ struct Agent: Identifiable {
     /// `projectRoot` rather than the project root itself (path relative to
     /// `projectRoot`, e.g. "backend-olon").
     var submodulePath: String? = nil
+    /// Associated account email for display only (e.g. Orca per-account homes).
+    var accountEmail: String? = nil
 
     var issueCount: Int { files.reduce(0) { $0 + $1.issues.count } }
     var editableCount: Int { files.filter { $0.format.isTextEditable }.count }
