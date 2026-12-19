@@ -42,12 +42,13 @@ struct DiffSheet: View {
 
 struct ChangeRow: View {
     let change: SemanticChange
+    @Environment(\.colorScheme) private var scheme
 
-    private var badgeColor: Color {
+    private var tone: SemanticTone {
         switch change.kind {
-        case .added: return .green
-        case .removed: return .red
-        case .modified: return .orange
+        case .added: return .success
+        case .removed: return .error
+        case .modified: return .warning
         }
     }
     private var badgeText: String {
@@ -59,40 +60,43 @@ struct ChangeRow: View {
     }
 
     var body: some View {
+        let theme = CPTheme(scheme: scheme)
+        let t = theme.tone(tone)
         HStack(alignment: .top, spacing: 10) {
             Text(badgeText)
-                .font(.system(size: 13, weight: .bold, design: .monospaced))
-                .foregroundStyle(.primary)
+                .font(.system(size: 12.5, weight: .bold, design: .monospaced))
+                .foregroundStyle(t.fg)
                 .frame(width: 24, height: 24)
-                .background(Color(nsColor: .controlBackgroundColor))
-                .clipShape(RoundedRectangle(cornerRadius: 5))
+                .background(t.bg, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(t.border, lineWidth: 1))
             VStack(alignment: .leading, spacing: 3) {
                 Text(change.keyPath)
-                    .font(.system(size: 13, weight: .medium, design: .monospaced))
-                VStack(alignment: .leading, spacing: 6) {
+                    .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(theme.inkPrimary)
+                VStack(alignment: .leading, spacing: 4) {
                     if let old = change.oldValue {
                         Text(old)
-                            .font(.system(size: 13, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                            .strikethrough(change.kind == .modified)
+                            .font(.system(size: 12, design: .monospaced))
+                            .foregroundStyle(change.kind == .removed ? theme.error : theme.inkSecondary)
+                            .strikethrough(change.kind == .modified || change.kind == .removed)
                             .lineLimit(2)
                     }
                     if change.kind == .modified {
                         Image(systemName: "arrow.right")
-                            .font(.system(size: 9))
-                            .foregroundStyle(.secondary)
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(theme.inkMuted)
                     }
                     if let new = change.newValue {
                         Text(new)
-                            .font(.system(size: 13, design: .monospaced))
-                            .foregroundStyle(.primary)
+                            .font(.system(size: 12, design: .monospaced))
+                            .foregroundStyle(change.kind == .added ? theme.success : theme.inkPrimary)
                             .lineLimit(2)
                     }
                 }
             }
             Spacer()
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, 3)
     }
 }
 
@@ -128,7 +132,9 @@ struct CompareView: View {
                     .font(.callout)
                     .foregroundStyle(.green)
             } else {
-                ForEach(changes) { c in ChangeRow(change: c) }
+                LazyVStack(alignment: .leading, spacing: 6) {
+                    ForEach(changes) { c in ChangeRow(change: c) }
+                }
             }
         }
     }

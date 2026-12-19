@@ -167,14 +167,27 @@ struct StructuredView: View {
         if let s { store.updateEdit(path: path, text: s) }
     }
 
+    @Environment(\.colorScheme) private var scheme
+
+    private var trackedFile: TrackedFile? {
+        store.agents.lazy.flatMap(\.files).first { $0.path == path }
+    }
+
     var body: some View {
+        let theme = CPTheme(scheme: scheme)
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
+                // Inline Security & Lint callouts right where the user edits
+                if let file = trackedFile, !file.issues.isEmpty {
+                    inlineIssuesBanner(file: file, theme: theme)
+                }
+
                 if !isEmptyOrMissing && root?.isEmpty == true {
+                    addSettingBar
                     ContentUnavailableView(L("No settings yet"), systemImage: "slider.horizontal.3",
                         description: Text(store.isMcpDestination(path)
-                            ? L("This configuration is empty. Add an MCP server or use Source to add settings.")
-                            : L("This configuration contains no settings.")))
+                            ? L("This configuration is empty. Add a documented setting, add an MCP server, or use Source.")
+                            : L("This configuration contains no settings yet.")))
                 } else if isEmptyOrMissing {
                     Card {
                         Label(fileExists ? L("Empty file — nothing to show yet.")
@@ -187,7 +200,7 @@ struct StructuredView: View {
                     Card {
                         Label(err, systemImage: "exclamationmark.triangle.fill")
                             .font(.callout)
-                            .foregroundStyle(.red)
+                            .foregroundStyle(theme.error)
                         Text(L("Fix the error in the Source tab to enable the structured view."))
                             .font(.callout).foregroundStyle(.secondary)
                     }
@@ -201,7 +214,7 @@ struct StructuredView: View {
                 } else {
                     if readOnly {
                         Card {
-                            Label(L("Read-only structured view — edit in the Source tab (%@ format).", format.badge),
+                            Label(L("Read-only configuration — edits are disabled for this file (%@ format).", format.badge),
                                   systemImage: "lock")
                                 .font(.callout)
                                 .foregroundStyle(.secondary)
@@ -218,12 +231,67 @@ struct StructuredView: View {
                                      addContext: addContext)
                 }
             }
-            .padding(14)
+            .frame(maxWidth: 860, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .center)
+            .padding(20)
         }
+        .background(theme.canvas)
         .environment(\.layerNotes, layerNotes)
-        .task(id: path + "|" + (doc?.hash ?? "") + "|" + store.preferredAnalysisProject) {
+        .task(id: path + "|" + (doc?.hash ?? "") + "|" + store.activeProjectRoot) {
             layerNotes = store.layerNotes(for: path)
         }
+    }
+
+    @ViewBuilder
+    private func inlineIssuesBanner(file: TrackedFile, theme: CPTheme) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                StatusPill(
+                    text: file.issues.count == 1 ? L("1 issue detected") : L("%d issues detected", file.issues.count),
+                    icon: "exclamationmark.triangle.fill",
+                    tone: file.issues.contains(where: { $0.severity == .error }) ? .error : .warning
+                )
+                Spacer()
+                Text(L("Inline static audit"))
+                    .font(.system(size: 11))
+                    .foregroundStyle(theme.inkMuted)
+            }
+            ForEach(Array(file.issues.enumerated()), id: \.offset) { _, issue in
+                let isErr = issue.severity == .error
+                let t = theme.tone(isErr ? .error : .warning)
+                HStack(alignment: .center, spacing: 10) {
+                    Image(systemName: isErr ? "xmark.octagon.fill" : "exclamationmark.triangle.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(t.fg)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(issue.message)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(theme.inkPrimary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if let ruleID = issue.ruleID {
+                            Text(ruleID)
+                                .font(.system(size: 10.5, design: .monospaced))
+                                .foregroundStyle(theme.inkMuted)
+                        }
+                    }
+                    Spacer()
+                    if let ruleID = issue.ruleID {
+                        Button(L("Mute")) {
+                            store.setLintRuleMuted(true, ruleID: ruleID, for: file.path)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .background(t.bg, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(t.border, lineWidth: 1))
+            }
+        }
+        .padding(12)
+        .background(theme.card, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(theme.border, lineWidth: 1))
     }
 
     // MARK: add setting
@@ -346,18 +414,20 @@ struct StructuredView: View {
 // MARK: - Card container
 
 struct Card<Content: View>: View {
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
     @ViewBuilder var content: Content
     var body: some View {
+        let theme = CPTheme(scheme: scheme)
         VStack(alignment: .leading, spacing: 12) { content }
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color(nsColor: .controlBackgroundColor))
+            .background(theme.card)
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(contrast == .increased ? Color.primary : Color.secondary.opacity(0.2),
-                                  lineWidth: contrast == .increased ? 1 : 0.5)
+                    .strokeBorder(contrast == .increased ? theme.inkPrimary : theme.border,
+                                  lineWidth: 1)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             )

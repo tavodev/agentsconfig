@@ -11,106 +11,261 @@ private func mcpMatrixAgents(_ agents: [Agent]) -> [Agent] {
     return agents.filter { families.insert(mcpAgentFamilyID($0.id)).inserted }
 }
 
-/// Content column: matrix of MCP server names × agents.
+/// Redesigned MCP Hub: interactive Server × Agent matrix on the left with
+/// color-coded semantic health indicators, paired with an always-visible
+/// instant Server Inspector on the right (no modal sheet friction).
 struct McpMatrixView: View {
     @Environment(ConfigStore.self) private var store
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.workspaceWidth) private var workspaceWidth
     @State private var query = ""
     @State private var addPath: String?
-    @State private var showDetail = false
+    @State private var filterMode: FilterMode = .all
+    @State private var showInspectorSheet = false
+
+    private enum FilterMode: String, CaseIterable {
+        case all = "All"
+        case issues = "Issues"
+        case diverging = "Diverging"
+        case orca = "Orca Mirrors"
+    }
+
+    private var theme: CPTheme { CPTheme(scheme: scheme) }
+
+    private var allNames: [String] {
+        Array(Set(store.contextualMcpIndex.map(\.name))).sorted()
+    }
 
     private var names: [String] {
-        let all = Array(Set(store.contextualMcpIndex.map(\.name))).sorted()
-        guard !query.isEmpty else { return all }
-        return all.filter { $0.localizedCaseInsensitiveContains(query) }
+        let summary = store.mcpMatrixSummary
+        return allNames.filter { name in
+            if !query.isEmpty && !name.localizedCaseInsensitiveContains(query) { return false }
+            let entries = summary.contextualByName[name] ?? []
+            let nonMirror = entries.filter { !store.isOrcaMirror($0) }
+            switch filterMode {
+            case .all: return true
+            case .issues:
+                return nonMirror.contains { entry in
+                    store.mcpChecks(for: entry).contains { $0.severity > .info }
+                }
+            case .diverging:
+                return summary.diverging.contains(name)
+            case .orca:
+                return entries.count > nonMirror.count || entries.contains { OrcaIntegration.isOrcaAgentID($0.agentID) }
+            }
+        }
     }
 
     private var agents: [Agent] { mcpMatrixAgents(store.agents) }
 
+    private var dockedInspector: Bool { workspaceWidth >= 1020 }
+
+    private func count(for mode: FilterMode) -> Int {
+        let summary = store.mcpMatrixSummary
+        return allNames.filter { name in
+            let entries = summary.contextualByName[name] ?? []
+            let nonMirror = entries.filter { !store.isOrcaMirror($0) }
+            switch mode {
+            case .all: return true
+            case .issues:
+                return nonMirror.contains { store.mcpChecks(for: $0).contains { $0.severity > .info } }
+            case .diverging:
+                return summary.diverging.contains(name)
+            case .orca:
+                return entries.count > nonMirror.count || entries.contains { OrcaIntegration.isOrcaAgentID($0.agentID) }
+            }
+        }.count
+    }
+
     var body: some View {
         @Bindable var store = store
-        GeometryReader { geometry in
-            let columnWidth = max(64, min(110, (geometry.size.width - 240) / CGFloat(max(1, agents.count))))
-            VStack(spacing: 0) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(L("MCP servers")).font(.title2.weight(.semibold))
-                    HStack {
-                        Picker(L("Project context"), selection: $store.mcpProjectFilter) {
-                            Text(L("All sources")).tag("__all__")
-                            Text(L("Global only")).tag("")
-                            ForEach(store.mcpContextPaths, id: \.self) { Text($0).tag($0) }
-                        }.accessibilityIdentifier("mcp-project-filter")
-                        TextField(L("Codex profile (optional)"), text: $store.mcpProfileFilter).frame(maxWidth: 240)
-                    }
-                    Text(L("Compare configured servers across agents. Select a server to inspect its sources."))
-                        .font(.callout).foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading).padding(20)
-                if store.mcpIndex.isEmpty {
-                    ContentUnavailableView(L("No MCP servers"), systemImage: "server.rack",
-                        description: Text(L("No agent declares MCP servers in its config.")))
-                } else if names.isEmpty {
-                    ContentUnavailableView.search(text: query)
-                } else {
-                    HStack(spacing: 0) {
-                        Text(L("Server")).font(.headline)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        ForEach(agents) { agent in
-                            VStack(spacing: 4) {
-                                AgentProductIcon(agent: agent, size: 22)
-                                Text(agent.name.components(separatedBy: " (").first ?? agent.name)
-                                    .font(.callout).lineLimit(1).truncationMode(.tail)
+        HStack(spacing: 0) {
+            // Left: Server × Agent Matrix
+            GeometryReader { geometry in
+                let columnWidth = max(56, min(92, (geometry.size.width - 230) / CGFloat(max(1, agents.count))))
+                VStack(spacing: 0) {
+                    // Header
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(alignment: .center) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(L("MCP Hub"))
+                                    .font(.system(size: 20, weight: .bold))
+                                    .foregroundStyle(theme.inkPrimary)
+                                Text(L("Cross-agent server matrix and static health verification."))
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(theme.inkSecondary)
                             }
-                            .frame(width: columnWidth)
-                            .accessibilityElement(children: .combine)
-                        }
-                    }
-                    .padding(.horizontal, 16).padding(.vertical, 12)
-                    Divider()
-                    List(selection: $store.selectedMcpName) {
-                        ForEach(names, id: \.self) { name in
-                            McpMatrixRow(name: name, agents: agents, columnWidth: columnWidth)
-                                .tag(name)
-                                .accessibilityIdentifier("mcp-row:" + name)
-                                .contextMenu {
-                                    Button(L("Server details")) {
-                                        store.selectedMcpName = name
-                                        showDetail = true
+                            Spacer()
+                            Menu {
+                                ForEach(store.agents) { agent in
+                                    ForEach(store.mcpTargetFiles(for: agent.id)) { file in
+                                        Button("\(agent.name) — \(URL(fileURLWithPath: file.path).lastPathComponent)") {
+                                            addPath = file.path
+                                        }
                                     }
                                 }
+                            } label: {
+                                Label(L("Add MCP Server"), systemImage: "plus")
+                                    .font(.system(size: 12, weight: .semibold))
+                            }
+                            .menuStyle(.borderedButton)
+                            .controlSize(.small)
+                            .disabled(!store.agents.contains { !store.mcpTargetFiles(for: $0.id).isEmpty })
+                        }
+
+                        // Filter pills + search + optional Codex profile
+                        HStack(spacing: 6) {
+                            ForEach(FilterMode.allCases, id: \.self) { mode in
+                                CPFilterPill(title: L(mode.rawValue), count: count(for: mode), selected: filterMode == mode) {
+                                    filterMode = mode
+                                }
+                            }
+                            Spacer()
+                            HStack(spacing: 5) {
+                                Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundStyle(theme.inkMuted)
+                                TextField(L("Filter servers…"), text: $query)
+                                    .textFieldStyle(.plain)
+                                    .font(.system(size: 12))
+                                    .frame(width: 130)
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .background(theme.card, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(theme.border, lineWidth: 1))
                         }
                     }
-                    .listStyle(.inset)
+                    .padding(.horizontal, 20)
+                    .padding(.top, 16)
+                    .padding(.bottom, 12)
+
+                    if store.mcpIndex.isEmpty {
+                        ContentUnavailableView(
+                            L("No MCP servers"),
+                            systemImage: "server.rack",
+                            description: Text(L("No agent declares MCP servers in its config."))
+                        )
+                    } else if names.isEmpty {
+                        ContentUnavailableView.search(text: query)
+                    } else {
+                        // Matrix Card
+                        VStack(spacing: 0) {
+                            HStack(spacing: 0) {
+                                Text(L("Server"))
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .foregroundStyle(theme.inkSecondary)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                ForEach(agents) { agent in
+                                    VStack(spacing: 3) {
+                                        AgentProductIcon(agent: agent, size: 18)
+                                        Text(agent.shortDisplayName)
+                                            .font(.system(size: 11, weight: .medium))
+                                            .foregroundStyle(theme.inkSecondary)
+                                            .lineLimit(1)
+                                            .truncationMode(.tail)
+                                    }
+                                    .frame(width: columnWidth)
+                                    .accessibilityElement(children: .combine)
+                                }
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+                            .background(theme.sidebar.opacity(0.6))
+
+                            Divider().overlay(theme.border)
+
+                            ScrollView {
+                                LazyVStack(spacing: 0) {
+                                    ForEach(Array(names.enumerated()), id: \.element) { idx, name in
+                                        let isSelected = store.selectedMcpName == name
+                                        McpMatrixRow(name: name, agents: agents, columnWidth: columnWidth, selected: isSelected)
+                                            .accessibilityIdentifier("mcp-row:" + name)
+                                            .contentShape(Rectangle())
+                                            .onTapGesture {
+                                                store.selectedMcpName = name
+                                                if !dockedInspector { showInspectorSheet = true }
+                                            }
+                                        if idx < names.count - 1 {
+                                            Divider().overlay(theme.subtleBorder)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        .background(theme.card, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(theme.border, lineWidth: 1))
+                        .padding(.horizontal, 20)
+
+                        // Legend + Context Footer
+                        HStack(spacing: 14) {
+                            legendItem(icon: "checkmark.circle", tone: .success, label: L("Healthy"))
+                            legendItem(icon: "exclamationmark.circle", tone: .error, label: L("Error"))
+                            legendItem(icon: "exclamationmark.triangle", tone: .warning, label: L("Warning / Differs"))
+                            legendItem(icon: "pause.circle", tone: .neutral, label: L("Disabled"))
+                            Spacer()
+                            if !dockedInspector {
+                                Button(L("Server details"), systemImage: "sidebar.trailing") { showInspectorSheet = true }
+                                    .disabled(store.mcpEntries(for: store.selectedMcpName ?? "").isEmpty)
+                                    .controlSize(.small)
+                                    .accessibilityIdentifier("mcp-details")
+                            }
+                        }
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 10)
+                    }
                 }
+                .background(theme.canvas)
+            }
+
+            // Right: Instant Docked Server Inspector
+            if dockedInspector {
+                Divider().overlay(theme.border)
+                McpDetailView()
+                    .frame(width: 400)
+                    .background(theme.card)
+            }
+        }
+        .background(theme.canvas)
+        .onAppear { ensureSelection() }
+        .onChange(of: names) { _, _ in ensureSelection() }
+        .sheet(isPresented: $showInspectorSheet) {
+            VStack(spacing: 0) {
                 HStack {
-                    Text(L("%d servers", names.count)).foregroundStyle(.secondary)
+                    Text(L("Server details")).font(.headline)
                     Spacer()
-                    Button(L("Server details"), systemImage: "sidebar.trailing") { showDetail = true }
-                        .disabled(store.mcpEntries(for: store.selectedMcpName ?? "").isEmpty)
-                        .accessibilityIdentifier("mcp-details")
-                }.padding(16)
-            }
-        }
-        .navigationTitle(L("MCP servers"))
-        .searchable(text: $query, prompt: L("Filter servers"))
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Menu {
-                    ForEach(store.agents) { agent in
-                        ForEach(store.mcpTargetFiles(for: agent.id)) { file in
-                            Button("\(agent.name) — \(URL(fileURLWithPath: file.path).lastPathComponent)") { addPath = file.path }
-                        }
-                    }
-                } label: {
-                    Label(L("Add MCP server"), systemImage: "plus")
+                    Button(L("Done")) { showInspectorSheet = false }
+                        .keyboardShortcut(.cancelAction)
                 }
-                .disabled(!store.agents.contains { !store.mcpTargetFiles(for: $0.id).isEmpty })
+                .padding(14)
+                Divider()
+                McpDetailView()
             }
-        }
-        .adaptiveInspector(isPresented: $showDetail, title: L("Server details"), panelThreshold: 1300) {
-            McpDetailView()
+            .frame(width: 520, height: 600)
         }
         .popover(isPresented: Binding(get: { addPath != nil }, set: { if !$0 { addPath = nil } })) {
             if let path = addPath { McpAddForm(path: path) { addPath = nil } }
+        }
+    }
+
+    private func ensureSelection() {
+        if let current = store.selectedMcpName, names.contains(current) { return }
+        // Prefer selecting a server with issues or drift so the inspector is immediately useful.
+        let summary = store.mcpMatrixSummary
+        let prioritized = names.first { name in
+            let entries = (summary.contextualByName[name] ?? []).filter { !store.isOrcaMirror($0) }
+            return entries.contains { store.mcpChecks(for: $0).contains { $0.severity > .info } }
+                || summary.diverging.contains(name)
+        }
+        store.selectedMcpName = prioritized ?? names.first
+    }
+
+    private func legendItem(icon: String, tone: SemanticTone, label: String) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: icon)
+                .font(.system(size: 11))
+                .foregroundStyle(theme.tone(tone).fg)
+            Text(label)
+                .font(.system(size: 11))
+                .foregroundStyle(theme.inkMuted)
         }
     }
 }
@@ -120,9 +275,12 @@ struct McpMatrixRow: View {
     let name: String
     let agents: [Agent]
     let columnWidth: CGFloat
+    var selected: Bool = false
     @Environment(ConfigStore.self) private var store
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
+        let theme = CPTheme(scheme: scheme)
         let summary = store.mcpMatrixSummary
         let all = summary.contextualByName[name] ?? []
         let entries = all.filter { !store.isOrcaMirror($0) }
@@ -130,38 +288,60 @@ struct McpMatrixRow: View {
         let ownerIDs = Set(all.map { mcpAgentFamilyID($0.agentID) })
         HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(name).font(.body.monospaced().weight(.medium))
-                    .lineLimit(1).truncationMode(.middle)
+                HStack(spacing: 6) {
+                    Text(name)
+                        .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(theme.inkPrimary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    McpCheckBadge(findings: entries.flatMap { store.mcpChecks(for: $0) })
+                }
                 HStack(spacing: 6) {
                     Text(entries.count == 1 ? L("1 source") : L("%d sources", entries.count))
-                        .font(.callout).foregroundStyle(.secondary)
-                    if mirrors > 0 {
-                        Text(mirrors == 1 ? L("+1 Orca mirror") : L("+%d Orca mirrors", mirrors))
-                            .font(.callout).foregroundStyle(.tertiary)
-                            .help(L("Copies Orca makes for its accounts, identical to their source. Shown with the source in Server details."))
-                    }
-                    McpCheckBadge(findings: entries.flatMap { store.mcpChecks(for: $0) })
+                        .font(.system(size: 11))
+                        .foregroundStyle(theme.inkMuted)
                     if summary.diverging.contains(name) {
-                        Label(L("Differs"), systemImage: "arrow.triangle.branch")
-                            .font(.caption).foregroundStyle(.orange)
-                            .help(L("Agents define this server differently. Compare them in Server details."))
+                        StatusPill(text: L("Differs"), tone: .warning)
                             .accessibilityIdentifier("mcp-diverges:" + name)
+                    }
+                    if mirrors > 0 {
+                        StatusPill(text: mirrors == 1 ? L("+1 Orca mirror") : L("+%d Orca mirrors", mirrors), tone: .accent)
                     }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             ForEach(agents) { agent in
-                let has = ownerIDs.contains(mcpAgentFamilyID(agent.id))
-                let states = summary.states[name]?[mcpAgentFamilyID(agent.id)] ?? []
-                Image(systemName: states.contains("Ambiguous") ? "exclamationmark.triangle" : states == ["Disabled"] ? "pause.circle" : has ? "checkmark.circle" : "minus")
-                    .font(.body)
-                    .foregroundStyle(has ? Color.primary : Color.secondary)
+                let family = mcpAgentFamilyID(agent.id)
+                let has = ownerIDs.contains(family)
+                let states = summary.states[name]?[family] ?? []
+                let familyFindings = entries
+                    .filter { mcpAgentFamilyID($0.agentID) == family }
+                    .flatMap { store.mcpChecks(for: $0) }
+                    .filter { $0.severity > .info }
+                let worstFinding = familyFindings.map(\.severity).max()
+
+                let (icon, tone): (String, SemanticTone) = {
+                    if !has { return ("minus", .neutral) }
+                    if worstFinding == .error { return ("exclamationmark.circle", .error) }
+                    if states.contains("Ambiguous") || worstFinding == .warning { return ("exclamationmark.triangle", .warning) }
+                    if states == ["Disabled"] { return ("pause.circle", .neutral) }
+                    return ("checkmark.circle", .success)
+                }()
+
+                Image(systemName: icon)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(has ? theme.tone(tone).fg : theme.inkMuted.opacity(0.45))
                     .frame(width: columnWidth)
                     .accessibilityLabel(agent.name + ": " + (states.isEmpty ? L("not configured") : states.sorted().map { L($0) }.joined(separator: ", ")))
                     .help(states.sorted().map { L($0) }.joined(separator: ", "))
             }
         }
-        .padding(.vertical, 8)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(selected ? theme.accentContainer.opacity(theme.isDark ? 0.5 : 0.7) : Color.clear)
+        .overlay(alignment: .leading) {
+            if selected { Rectangle().fill(theme.accent).frame(width: 3) }
+        }
         .accessibilityElement(children: .combine)
     }
 }
@@ -173,10 +353,12 @@ struct McpCheckBadge: View {
     var body: some View {
         let problems = findings.filter { $0.severity > .info }
         if let worst = problems.map(\.severity).max() {
-            Label(problems.count == 1 ? L("1 check") : L("%d checks", problems.count), systemImage: worst.icon)
-                .font(.caption)
-                .foregroundStyle(worst == .error ? Color.red : Color.orange)
-                .help(L("Static check without starting the server. See Server details."))
+            StatusPill(
+                text: problems.count == 1 ? L("1 check") : L("%d checks", problems.count),
+                icon: worst.icon,
+                tone: worst == .error ? .error : .warning
+            )
+            .help(L("Static check without starting the server. See Server details."))
         }
     }
 }

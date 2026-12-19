@@ -54,7 +54,7 @@ struct AgentsConfigApp: App {
         }
         .windowStyle(.titleBar)
         .windowToolbarStyle(.unified)
-        .defaultSize(width: 1280, height: 800)
+        .defaultSize(width: 1400, height: 860)
         .commands {
             CommandGroup(after: .appInfo) {
                 if let updater {
@@ -67,6 +67,8 @@ struct AgentsConfigApp: App {
                     .disabled(!store.canSaveSelected)
             }
             CommandGroup(after: .textEditing) {
+                Button(L("Quick Search…")) { store.showCommandPalette.toggle() }
+                    .keyboardShortcut("k", modifiers: .command)
                 Button(L("Find in file")) { store.requestFind() }
                     .keyboardShortcut("f", modifiers: .command)
             }

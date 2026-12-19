@@ -63,6 +63,19 @@ final class ConfigStore {
     @ObservationIgnored private var divergenceCache: [String: (revision: Int, value: [Divergence])] = [:]
     @ObservationIgnored private var mcpMatrixCache: (revision: Int, project: String, profile: String, value: McpMatrixSummary)?
     @ObservationIgnored private var comparedMcpCache: (revision: Int, project: String, profile: String, value: [McpComparedSource])?
+    @ObservationIgnored private var fleetHealthCache: (revision: Int, project: String, threshold: Int, externalCount: Int, mutedCount: Int, value: FleetHealthSummary)?
+    /// Unified workspace scope across Command Center, MCP Hub, Knowledge, Security & Agents.
+    /// Empty string means Global; otherwise a registered `projectRoots` path.
+    var activeProjectRoot: String = {
+        let saved = AppSettings.defaults.string(forKey: "sidebarProject") ?? ""
+        let roots = AppSettings.defaults.stringArray(forKey: "projectRoots") ?? []
+        return roots.contains(saved) ? saved : ""
+    }()
+    var activeSubmodulePath: String? = nil
+    var showCommandPalette = false
+    var showSetupExport = false
+    var activityOriginFilter: FileVersion.Origin? = nil
+    var knowledgeInitialTab: String? = nil
     /// Registered project/repository roots inspected for local config,
     /// in addition to the global (home-rooted) agents.
     private(set) var projectRoots: [String] = AppSettings.defaults.stringArray(forKey: "projectRoots") ?? []
@@ -164,11 +177,46 @@ final class ConfigStore {
         skillExpansion = expansion
     }
 
+    static let overviewID = "__overview__"
     static let activityID = "__activity__"
     static let mcpID = "__mcp__"
+    static let knowledgeID = "__knowledge__"
+    static let securityID = "__security__"
     static let settingsID = "__settings__"
     static let analysisID = "__analysis__"
     static let searchID = "__search__"
+
+    func setActiveScope(projectRoot: String, submodule: String? = nil) {
+        activeProjectRoot = projectRoot
+        activeSubmodulePath = projectRoot.isEmpty ? nil : submodule
+        AppSettings.defaults.set(projectRoot, forKey: "sidebarProject")
+        mcpProjectFilter = projectRoot.isEmpty ? "__all__" : projectRoot
+    }
+
+    func dismissAllExternalChanges() {
+        for path in Array(externalChanges.keys) {
+            acknowledgeExternal(path: path)
+        }
+    }
+
+    func fleetHealth(projectRoot: String, tokenThreshold: Int = 8_000) -> FleetHealthSummary {
+        let _ = agents
+        let _ = documents
+        let _ = mcpIndex
+        let extCount = externalChanges.count
+        let mutedCount = mutedLintRules.values.reduce(0) { $0 + $1.count }
+        if let cached = fleetHealthCache,
+           cached.revision == workspaceRevision,
+           cached.project == projectRoot,
+           cached.threshold == tokenThreshold,
+           cached.externalCount == extCount,
+           cached.mutedCount == mutedCount {
+            return cached.value
+        }
+        let summary = FleetHealthBuilder.build(store: self, projectRoot: projectRoot, tokenThreshold: tokenThreshold)
+        fleetHealthCache = (workspaceRevision, projectRoot, tokenThreshold, extCount, mutedCount, summary)
+        return summary
+    }
     private(set) var analysisRevision = 0
 
     // MARK: internals
@@ -1006,7 +1054,7 @@ final class ConfigStore {
         }
         watcher.watch(watchPaths + sourceDirectories.filter(result.missingSourceDirectories.contains))
         treeWatcher.watch(result.treeRoots)
-        if selectedAgentID == nil { selectedAgentID = agents.first?.id }
+        if selectedAgentID == nil { selectedAgentID = Self.overviewID }
         for agent in agents {
             for f in agent.files where f.exists && f.size < 2_000_000 && documents[f.path] == nil {
                 if let pre = result.preloaded[f.path] {

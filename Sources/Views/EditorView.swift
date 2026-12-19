@@ -2,6 +2,7 @@ import SwiftUI
 
 enum EditorTab: String, CaseIterable {
     case structured = "Structured"
+    case effective = "Effective Precedence"
     case source = "Source"
     case history = "History"
 }
@@ -9,125 +10,161 @@ enum EditorTab: String, CaseIterable {
 struct EditorView: View {
     @AppStorage("maskSecrets", store: AppSettings.defaults) private var maskSecrets = true
     @Environment(ConfigStore.self) private var store
+    @Environment(\.colorScheme) private var scheme
     @AppStorage("editorMode", store: AppSettings.defaults) private var tab: EditorTab = .structured
     @State private var showDiff = false
     @State private var showAddMcp = false
 
-    private var path: String? { store.selectedPath }
+    private var theme: CPTheme { CPTheme(scheme: scheme) }
+
+    private var selectedAgent: Agent? {
+        store.agents.first { $0.id == store.selectedAgentID }
+    }
+
+    private var agentListedFiles: [TrackedFile] {
+        guard let agent = selectedAgent else { return [] }
+        return agent.files.filter { store.listsFile($0) }
+    }
+
+    private var path: String? {
+        if let p = store.selectedPath,
+           selectedAgent == nil || agentListedFiles.contains(where: { $0.path == p }) || store.agents.contains(where: { $0.files.contains(where: { $0.path == p }) }) {
+            return p
+        }
+        return agentListedFiles.first?.path
+    }
 
     var body: some View {
         @Bindable var store = store
-        if let path {
-            VStack(spacing: 0) {
-                header(path: path)
-                Divider()
-                banners(path: path)
-                content(path: path)
-                    .id(path)
-                Divider()
-                footer(path: path)
+        VStack(spacing: 0) {
+            if let agent = selectedAgent {
+                AgentFileStrip(agent: agent, files: agentListedFiles, activePath: path)
+                Divider().overlay(theme.border)
             }
-            .navigationTitle(windowTitle)
-            .toolbar {
-                ToolbarItem(placement: .primaryAction) {
-                    Toggle(isOn: $store.showInspector) {
-                        Label(L("File information"), systemImage: "sidebar.trailing")
-                    }
-                    .toggleStyle(.button)
-                    .help(L("File information") + " (⌥⌘0)")
-                    .accessibilityIdentifier("file-inspector")
+            if let path {
+                VStack(spacing: 0) {
+                    header(path: path)
+                    Divider().overlay(theme.border)
+                    banners(path: path)
+                    content(path: path)
+                        .id(path)
+                    Divider().overlay(theme.border)
+                    footer(path: path)
                 }
-            }
-            .onChange(of: store.requestedTab) { _, t in
-                if let t { tab = t; store.requestedTab = nil }
-            }
-            .onChange(of: store.selectedPath) { _, newPath in
-                showAddMcp = false
-                // formats with nothing to inspect → land directly on Source
-                if let p = newPath {
-                    let f = store.format(for: p)
-                    if f != .json && f != .jsonc && f != .toml && f != .markdown
-                        && tab == .structured {
-                        tab = .source
+                .adaptiveInspector(isPresented: $store.showInspector, title: L("File information"), panelThreshold: 1120) {
+                    FileInspectorView(path: path)
+                }
+                .sheet(isPresented: $showDiff) {
+                    if let change = store.externalChanges[path] {
+                        DiffSheet(path: path, change: change)
                     }
                 }
+            } else {
+                ContentUnavailableView(
+                    L("No configuration files"),
+                    systemImage: "doc.text.magnifyingglass",
+                    description: Text(L("No tracked configuration files were found for this agent in the current scope."))
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(theme.canvas)
             }
-            .adaptiveInspector(isPresented: $store.showInspector, title: L("File information")) {
-                FileInspectorView(path: path)
-            }
-            .sheet(isPresented: $showDiff) {
-                if let change = store.externalChanges[path] {
-                    DiffSheet(path: path, change: change)
+        }
+        .background(theme.canvas)
+        .onAppear { syncPathToAgent() }
+        .onChange(of: store.selectedAgentID) { _, _ in syncPathToAgent() }
+        .onChange(of: store.requestedTab) { _, t in
+            if let t { tab = t; store.requestedTab = nil }
+        }
+        .onChange(of: store.selectedPath) { _, newPath in
+            showAddMcp = false
+            if let p = newPath {
+                let f = store.format(for: p)
+                if f != .json && f != .jsonc && f != .toml && f != .markdown
+                    && tab == .structured {
+                    tab = .source
                 }
             }
-        } else {
-            ContentUnavailableView(
-                L("Select a file"),
-                systemImage: "doc.text.magnifyingglass",
-                description: Text(L("Pick an agent and a config file to inspect it."))
-            )
         }
     }
 
-    private var windowTitle: String {
-        guard let path else { return "AgentsConfig" }
-        return "\(URL(fileURLWithPath: path).lastPathComponent) — AgentsConfig"
+    private func syncPathToAgent() {
+        guard let agent = selectedAgent else { return }
+        if let current = store.selectedPath, agent.files.contains(where: { $0.path == current }) {
+            return
+        }
+        store.selectedPath = agent.files.first(where: { store.listsFile($0) })?.path
     }
 
     // MARK: header
 
     private func header(path: String) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top, spacing: 10) {
-                Image(systemName: fileInfo(path)?.role.icon ?? "doc")
-                    .font(.title3).foregroundStyle(.secondary)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(URL(fileURLWithPath: path).lastPathComponent)
-                        .font(.title3.weight(.semibold))
-                        .lineLimit(1).truncationMode(.middle)
-                        .accessibilityIdentifier("editor-filename")
-                    Text(fileContext(path))
-                        .font(.callout).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityIdentifier("editor-context")
+        @Bindable var store = store
+        return HStack(alignment: .center, spacing: 12) {
+            modePicker
+            Spacer(minLength: 8)
+            HStack(spacing: 6) {
+                if let fd = DocsCatalog.fileDoc(for: path) {
+                    FileDocButton(doc: fd)
                 }
-                Spacer(minLength: 8)
-                Menu {
-                    Button(L("Show in Finder")) { store.revealInFinder(path) }
-                    Button(L("Copy path")) { store.copyPath(path) }
-                    Button(L("Open with default app")) { store.openInDefaultApp(path) }
-                } label: {
-                    Label(L("File actions"), systemImage: "ellipsis.circle")
-                }
-                .menuStyle(.borderlessButton).fixedSize()
-                .labelStyle(.iconOnly)
-                .help(L("File actions"))
+                Text(fileContext(path))
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(theme.inkMuted)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .accessibilityIdentifier("editor-context")
             }
-            ViewThatFits(in: .horizontal) {
-                HStack {
-                    modePicker
-                    Spacer(minLength: 12)
-                    mcpAction(path)
-                }
-                VStack(alignment: .leading, spacing: 8) {
-                    modePicker
-                    mcpAction(path)
-                }
+            mcpAction(path)
+            Button {
+                store.showInspector.toggle()
+            } label: {
+                Label(L("File Info"), systemImage: "sidebar.trailing")
+                    .font(.system(size: 12, weight: .medium))
             }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .help(L("File information") + " (⌥⌘0)")
+            .accessibilityIdentifier("file-inspector")
+            Menu {
+                Button(L("Show in Finder")) { store.revealInFinder(path) }
+                Button(L("Copy path")) { store.copyPath(path) }
+                Button(L("Open with default app")) { store.openInDefaultApp(path) }
+            } label: {
+                Image(systemName: "ellipsis.circle")
+                    .font(.system(size: 14))
+                    .foregroundStyle(theme.inkSecondary)
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .help(L("File actions"))
         }
-        .padding(16)
+        .padding(.horizontal, 18)
+        .padding(.vertical, 10)
+        .background(theme.canvas)
     }
 
     private var modePicker: some View {
-        Picker(L("Editor mode"), selection: $tab) {
+        HStack(spacing: 3) {
             ForEach(EditorTab.allCases, id: \.self) { t in
-                Text(L(t == .structured && path.map { store.format(for: $0) == .markdown } == true
-                       ? "Preview" : t.rawValue)).tag(t)
+                let label = t == .structured && path.map { store.format(for: $0) == .markdown } == true
+                    ? L("Preview") : L(t.rawValue)
+                let active = tab == t
+                Button {
+                    tab = t
+                } label: {
+                    Text(label)
+                        .font(.system(size: 12, weight: active ? .semibold : .medium))
+                        .foregroundStyle(active ? theme.inkPrimary : theme.inkSecondary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(active ? theme.card : Color.clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(active ? theme.border : Color.clear, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
             }
         }
-        .pickerStyle(.segmented).labelsHidden()
-        .fixedSize(horizontal: true, vertical: false)
+        .padding(3)
+        .background(theme.elevated, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .accessibilityIdentifier("editor-mode")
     }
 
@@ -209,6 +246,11 @@ struct EditorView: View {
                 StructuredView(path: path, doc: doc, format: format,
                                readOnly: store.isReadOnly(path))
             }
+        case .effective:
+            InlineEffectivePrecedenceView(
+                agentID: ConfigStore.mcpMatrixFamily(selectedAgent?.id ?? "claude-code"),
+                projectRoot: selectedAgent?.projectRoot ?? store.activeProjectRoot
+            )
         case .source:
             if store.usesBackgroundProcessing(path) {
                 LargeSourceEditor(path: path, readOnly: store.isReadOnly(path))
@@ -271,8 +313,8 @@ struct EditorView: View {
                 }
             }
         }
-        .padding(.horizontal, 16).padding(.vertical, 12)
-        .background { WorkspaceBarBackground() }
+        .padding(.horizontal, 18).padding(.vertical, 10)
+        .background(theme.sidebar)
     }
 
     @ViewBuilder private func fileStatus(_ path: String) -> some View {
@@ -494,5 +536,224 @@ struct IssuesButton: View {
             .padding(12)
             .frame(maxWidth: 420)
         }
+    }
+}
+
+
+// MARK: - Horizontal Agent File Strip (replaces wasted 280px middle column)
+
+private struct AgentFileStrip: View {
+    let agent: Agent
+    let files: [TrackedFile]
+    let activePath: String?
+    @Environment(ConfigStore.self) private var store
+    @Environment(\.colorScheme) private var scheme
+
+    private var theme: CPTheme { CPTheme(scheme: scheme) }
+
+    private var primaryFiles: [TrackedFile] {
+        files.filter { $0.role != .skills }
+    }
+
+    private var skillFiles: [TrackedFile] {
+        files.filter { $0.role == .skills }
+    }
+
+    private var activeSkill: TrackedFile? {
+        guard let activePath else { return nil }
+        return skillFiles.first { $0.path == activePath }
+    }
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                HStack(spacing: 6) {
+                    AgentProductIcon(agent: agent, size: 18)
+                    Text(agent.shortDisplayName)
+                        .font(.system(size: 12.5, weight: .bold))
+                        .foregroundStyle(theme.inkPrimary)
+                }
+                .padding(.trailing, 6)
+
+                ForEach(primaryFiles) { file in
+                    filePill(file)
+                }
+
+                if !skillFiles.isEmpty {
+                    let groups = SkillGrouping.group(skillFiles, path: \.path, readOnly: \.readOnly, projectRoot: agent.projectRoot)
+                    Menu {
+                        ForEach(groups) { group in
+                            Section(L(group.origin.label)) {
+                                ForEach(group.items) { skill in
+                                    Button {
+                                        store.selectedPath = skill.path
+                                    } label: {
+                                        if skill.path == activePath {
+                                            Label(skill.displayName, systemImage: "checkmark")
+                                        } else {
+                                            Text(skill.displayName)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "sparkles")
+                                .font(.system(size: 11))
+                            Text(activeSkill.map { "\(L("Skills")): \($0.displayName)" } ?? "\(L("Skills")) (\(skillFiles.count))")
+                                .font(.system(size: 12, weight: activeSkill != nil ? .semibold : .medium))
+                        }
+                        .foregroundStyle(activeSkill != nil ? theme.inkPrimary : theme.inkSecondary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(activeSkill != nil ? theme.card : Color.clear, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .strokeBorder(activeSkill != nil ? theme.border : theme.subtleBorder, lineWidth: 1))
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                }
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 9)
+        }
+        .background(theme.sidebar.opacity(0.65))
+    }
+
+    private func filePill(_ file: TrackedFile) -> some View {
+        let selected = file.path == activePath
+        let hasExternal = store.externalChanges[file.path] != nil
+        let isDirty = store.dirtyPaths.contains(file.path)
+        return Button {
+            store.selectedPath = file.path
+        } label: {
+            HStack(spacing: 6) {
+                Text(file.displayName)
+                    .font(.system(size: 12, weight: selected ? .semibold : .medium, design: .monospaced))
+                    .foregroundStyle(selected ? theme.inkPrimary : theme.inkSecondary)
+                if isDirty {
+                    StatusDot(tone: .accent, size: 6)
+                }
+                if hasExternal {
+                    StatusPill(text: L("External"), tone: .accent)
+                } else if !file.issues.isEmpty {
+                    let hasError = file.issues.contains { $0.severity == .error }
+                    StatusPill(
+                        text: file.issues.count == 1 ? L("1 warning") : L("%d warnings", file.issues.count),
+                        tone: hasError ? .error : .warning
+                    )
+                } else if file.readOnly {
+                    Image(systemName: "lock.fill")
+                        .font(.system(size: 9))
+                        .foregroundStyle(theme.inkMuted)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(selected ? theme.card : Color.clear, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .strokeBorder(selected ? theme.border : Color.clear, lineWidth: 1))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(file.path.replacingOccurrences(of: AppPaths.home, with: "~"))
+        .contextMenu {
+            Button(L("Show in Finder")) { store.revealInFinder(file.path) }
+            Button(L("Open with default app")) { store.openInDefaultApp(file.path) }
+            Button(L("Copy path")) { store.copyPath(file.path) }
+            Divider()
+            Button(L("Restore previous version")) { store.requestRestorePrevious(file.path) }
+                .disabled(store.history(for: file.path).isEmpty || file.readOnly)
+        }
+        .accessibilityIdentifier("file-row:\(file.path)")
+    }
+}
+
+// MARK: - Inline Effective Precedence Tab inside Editor
+
+private struct InlineEffectivePrecedenceView: View {
+    let agentID: String
+    let projectRoot: String
+    @Environment(ConfigStore.self) private var store
+    @Environment(\.colorScheme) private var scheme
+
+    private var theme: CPTheme { CPTheme(scheme: scheme) }
+
+    var body: some View {
+        let context = AnalysisContext(agentID: agentID, projectRoot: projectRoot, workingDirectory: projectRoot)
+        let analysis = store.configurationAnalysis(context)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                CPSectionHeader(
+                    title: L("Resolved Settings & Precedence"),
+                    trailing: projectRoot.isEmpty ? L("Global scope") : store.projectLabel(projectRoot)
+                )
+
+                if analysis.settings.isEmpty {
+                    CPCard {
+                        Text(L("No resolved settings found for this agent in this scope."))
+                            .font(.system(size: 12))
+                            .foregroundStyle(theme.inkSecondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                } else {
+                    VStack(spacing: 0) {
+                        ForEach(Array(analysis.settings.enumerated()), id: \.element.id) { idx, setting in
+                            DisclosureGroup {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    ForEach(Array(setting.origins.enumerated()), id: \.offset) { _, origin in
+                                        HStack {
+                                            StatusPill(text: L(origin.state), tone: origin.state == "Applied" ? .success : (origin.state == "Restricted" ? .warning : .neutral))
+                                            Text(origin.source.replacingOccurrences(of: AppPaths.home, with: "~"))
+                                                .font(.system(size: 11.5, design: .monospaced))
+                                                .foregroundStyle(theme.inkSecondary)
+                                                .lineLimit(1)
+                                                .truncationMode(.middle)
+                                            Spacer()
+                                            Text(origin.value)
+                                                .font(.system(size: 11.5, design: .monospaced))
+                                                .foregroundStyle(theme.inkPrimary)
+                                                .lineLimit(1)
+                                            Button(L("Open")) { store.openFile(origin.source) }
+                                                .buttonStyle(.bordered)
+                                                .controlSize(.mini)
+                                        }
+                                    }
+                                }
+                                .padding(.top, 6)
+                            } label: {
+                                HStack(spacing: 10) {
+                                    Text(setting.name)
+                                        .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
+                                        .foregroundStyle(theme.inkPrimary)
+                                        .frame(minWidth: 180, alignment: .leading)
+                                    Text(setting.value)
+                                        .font(.system(size: 12, design: .monospaced))
+                                        .foregroundStyle(theme.inkSecondary)
+                                        .lineLimit(1)
+                                    Spacer()
+                                    StatusPill(
+                                        text: L(setting.state),
+                                        tone: setting.state == "Restricted" ? .warning : (setting.state == "Applied" ? .success : .neutral)
+                                    )
+                                }
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 9)
+                            if idx < analysis.settings.count - 1 {
+                                Divider().overlay(theme.subtleBorder)
+                            }
+                        }
+                    }
+                    .background(theme.card, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(theme.border, lineWidth: 1))
+                }
+            }
+            .frame(maxWidth: 860, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .center)
+            .padding(20)
+        }
+        .background(theme.canvas)
     }
 }
