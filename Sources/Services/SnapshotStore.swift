@@ -197,9 +197,12 @@ struct SnapshotStore {
                     var wrote = false
                     for item in batch {
                         out[item.path] = Result {
-                            if try loadHistoryUnlocked(for: item.path).isEmpty {
-                                wrote = try recordUnlocked(path: item.path, content: item.content,
-                                                           origin: .baseline, changes: []) != nil || wrote
+                            let existing = try loadHistoryUnlocked(for: item.path)
+                            if !existing.isEmpty { return existing }
+                            if let recorded = try recordUnlocked(path: item.path, content: item.content,
+                                                                 origin: .baseline, changes: []) {
+                                wrote = true
+                                return [recorded]
                             }
                             return try loadHistoryUnlocked(for: item.path)
                         }
@@ -255,10 +258,13 @@ struct SnapshotStore {
 
     private static let hexDigits = Array("0123456789abcdef".utf8)
 
-    /// Lowercase hex digest. Formats through a byte table: `String(format:)`
-    /// per byte dominated history reads, which hash every tracked path.
+    /// Lowercase hex digest. Formats through a byte table and hashes UTF-8
+    /// directly without copying the string into a temporary `Data`.
     static func sha256(_ s: String) -> String {
-        let digest = SHA256.hash(data: Data(s.utf8))
+        var copy = s
+        let digest: SHA256.Digest = copy.withUTF8 { buf in
+            SHA256.hash(data: buf)
+        }
         var out = [UInt8](); out.reserveCapacity(64)
         for byte in digest {
             out.append(hexDigits[Int(byte >> 4)]); out.append(hexDigits[Int(byte & 0x0f)])
@@ -270,7 +276,17 @@ struct SnapshotStore {
     /// collapsed. Symlinks are intentionally *not* resolved — identity must
     /// be stable across existence flips (delete → recreate).
     static func canonicalPath(_ path: String) -> String {
-        URL(fileURLWithPath: path).standardizedFileURL.path
+        var copy = path
+        let isClean = copy.withUTF8 { buf -> Bool in
+            guard buf.count > 0, buf[0] == 0x2F else { return false }
+            if buf.count > 1 && buf[buf.count - 1] == 0x2F { return false }
+            guard let base = buf.baseAddress else { return false }
+            if memmem(base, buf.count, "//", 2) != nil { return false }
+            if memmem(base, buf.count, "/.", 2) != nil { return false }
+            return true
+        }
+        if isClean { return path }
+        return URL(fileURLWithPath: path).standardizedFileURL.path
     }
 
     /// Unique, collision-free per-document history directory name.

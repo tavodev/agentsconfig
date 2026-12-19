@@ -131,6 +131,41 @@ struct ScanBenchmarkTests {
                 for agent in agents { _ = summary.states[name]?[ConfigStore.mcpMatrixFamily(agent.id)] }
             }
         }
+
+        // Menu-click & heavy-config paths (StructuredView, KnowledgeHub, SecurityHooks, FleetHealth, TOML)
+        let claudeState = env.path(".claude.json")
+        let claudeSettings = env.path(".claude/settings.json")
+        let codexConfig = env.path(".codex/config.toml")
+        measure("click .claude.json: parsedTree + settingsCatalog + 100 keyDocs", runs: 30) {
+            _ = store.parsedTree(for: claudeState, format: .json)
+            _ = DocsCatalog.settingsCatalog(filePath: claudeSettings)
+            let lookup = DocsCatalog.keyLookup(for: claudeSettings)
+            for i in 0..<100 { _ = lookup.doc(for: [i % 2 == 0 ? "model" : "unknown_\(i)"]) }
+        }
+        let tomlText = store.text(for: codexConfig)
+        measure("TOML inspect (cached)", runs: 30) {
+            _ = try? TOMLScalarEditor.inspect(tomlText)
+        }
+        let ctx = AnalysisContext(agentID: "claude-code", projectRoot: roots[0].path, workingDirectory: roots[0].path)
+        measure("click Instructions & Skills (cached config + knowledge)", runs: 30) {
+            let a = store.configurationAnalysis(ctx)
+            _ = store.knowledgeAnalysis(ctx, configuration: a)
+        }
+        measure("click Security & Hooks (cached hookMap)", runs: 30) {
+            _ = store.hookMap(projectRoot: roots[0].path)
+        }
+        measure("Command Center / sidebar fleetHealth (cached)", runs: 30) {
+            _ = store.fleetHealth(projectRoot: roots[0].path)
+        }
+        measure("FleetHealthBuilder.build (uncached)", runs: 5) {
+            _ = FleetHealthBuilder.build(store: store, projectRoot: roots[0].path, tokenThreshold: 8_000)
+        }
+        measure("Secrets.maskText across 150 skills", runs: 5) {
+            for index in 0..<150 {
+                let p = env.path(".claude/skills/skill-\(index)/SKILL.md")
+                _ = Secrets.maskText(store.text(for: p), format: .markdown, masking: true)
+            }
+        }
     }
 }
 }

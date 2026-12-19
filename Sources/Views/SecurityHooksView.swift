@@ -385,7 +385,7 @@ struct SecurityHooksView: View {
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(theme.inkSecondary)
                 Picker(L("Agent"), selection: $selectedAgentForDiagnostics) {
-                    ForEach(AgentRegistry.definitions.filter { !OrcaIntegration.isOrcaAgentID($0.id) }, id: \.id) {
+                    ForEach(store.editableCatalogDefinitions, id: \.id) {
                         Text($0.name).tag($0.id)
                     }
                 }

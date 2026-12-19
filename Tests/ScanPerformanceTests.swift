@@ -445,5 +445,73 @@ struct ScanPerformanceTests {
         #expect(recorded > 5)
         #expect(first.values.contains { $0.excludeFromHistory && store.documents[$0.path] != nil })
     }
+
+    /// Cached analyses (`configurationAnalysis`, `knowledgeAnalysis`, `hookMap`,
+    /// `layerNotes`, `parsedTree`, `maskedText`) must reflect file edits and external writes.
+    @Test func cachedAnalysesInvalidateOnChanges() throws {
+        let env = try TestEnvironment()
+        defer { env.teardown() }
+        try env.installClaude(settingsJSON: #"{"model":"sonnet","hooks":{"Stop":[{"hooks":[{"type":"command","command":"echo hi"}]}]}}"#)
+        try env.write(".claude/CLAUDE.md", "# Rules v1\n")
+        let store = env.makeStore()
+        let settings = env.path(".claude/settings.json")
+        let claudeMD = env.path(".claude/CLAUDE.md")
+        let ctx = AnalysisContext(agentID: "claude-code", projectRoot: "", workingDirectory: "")
+
+        // Warm caches
+        let cfg1 = store.configurationAnalysis(ctx)
+        #expect(cfg1.settings.first { $0.key == ["model"] }?.value == "sonnet")
+        let kn1 = store.knowledgeAnalysis(ctx, configuration: cfg1)
+        #expect(kn1.instructions.contains { $0.text.contains("Rules v1") })
+        let hooks1 = store.hookMap(projectRoot: "")
+        #expect(hooks1.count == 1)
+        #expect((store.parsedTree(for: settings, format: .json)?["model"] as? String) == "sonnet")
+
+        // Edit in buffer updates parsedTree immediately
+        store.updateEdit(path: settings, text: #"{"model":"opus"}"#)
+        #expect((store.parsedTree(for: settings, format: .json)?["model"] as? String) == "opus")
+        store.discardEdit(path: settings)
+        #expect((store.parsedTree(for: settings, format: .json)?["model"] as? String) == "sonnet")
+
+        // External write invalidates configurationAnalysis, knowledgeAnalysis, hookMap & maskedText
+        try env.write(".claude/settings.json", #"{"model":"opus","hooks":{}}"#)
+        store.handleFileChanged(settings)
+        try env.write(".claude/CLAUDE.md", "# Rules v2\n")
+        store.handleFileChanged(claudeMD)
+
+        let cfg2 = store.configurationAnalysis(ctx)
+        #expect(cfg2.settings.first { $0.key == ["model"] }?.value == "opus")
+        let kn2 = store.knowledgeAnalysis(ctx, configuration: cfg2)
+        #expect(kn2.instructions.contains { $0.text.contains("Rules v2") })
+        #expect(store.hookMap(projectRoot: "").isEmpty)
+        #expect(store.maskedText(for: claudeMD, masking: true).contains("Rules v2"))
+    }
+
+    /// POSIX `Parsers.readText` preserves exact behavior for empty files, directories,
+    /// invalid UTF-8 and files exceeding the byte limit.
+    @Test func posixReadTextEdgeCases() throws {
+        let env = try TestEnvironment()
+        defer { env.teardown() }
+        let empty = try env.write("empty.txt", "")
+        #expect(try Parsers.readText(at: empty.path) == "")
+
+        let utf8 = try env.write("utf8.txt", "hola ñ 🚀\n")
+        #expect(try Parsers.readText(at: utf8.path) == "hola ñ 🚀\n")
+
+        let badURL = env.home.appendingPathComponent("bad.bin")
+        try Data([0xFF, 0xFE, 0x00, 0x80]).write(to: badURL)
+        #expect(throws: Parsers.InputError.unreadable) {
+            _ = try Parsers.readText(at: badURL.path)
+        }
+
+        #expect(throws: Parsers.InputError.unreadable) {
+            _ = try Parsers.readText(at: env.home.path)
+        }
+
+        let big = try env.write("big.txt", String(repeating: "a", count: 128))
+        #expect(throws: Parsers.InputError.tooLarge) {
+            _ = try Parsers.readText(at: big.path, limit: 64)
+        }
+    }
 }
 }

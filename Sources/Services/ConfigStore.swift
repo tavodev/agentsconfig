@@ -64,6 +64,29 @@ final class ConfigStore {
     @ObservationIgnored private var mcpMatrixCache: (revision: Int, project: String, profile: String, value: McpMatrixSummary)?
     @ObservationIgnored private var comparedMcpCache: (revision: Int, project: String, profile: String, value: [McpComparedSource])?
     @ObservationIgnored private var fleetHealthCache: (revision: Int, project: String, threshold: Int, externalCount: Int, mutedCount: Int, value: FleetHealthSummary)?
+    @ObservationIgnored private var configurationAnalysisCache: [AnalysisContext: (revision: Int, value: ConfigurationAnalysis)] = [:]
+    @ObservationIgnored private var knowledgeAnalysisCache: [AnalysisContext: (analysisRev: Int, workspaceRev: Int, configSig: Int, value: KnowledgeAnalysis)] = [:]
+    @ObservationIgnored private var hookMapCache: [String: (revision: Int, value: [HookMapEntry])] = [:]
+    @ObservationIgnored var layerNotesCache: [String: (revision: Int, project: String, value: [String: LayerNote])] = [:]
+    @ObservationIgnored private var lazyParsedCache: [String: (text: String, format: ConfigFormat, tree: [String: Any]?)] = [:]
+    @ObservationIgnored private var maskedTextCache: [String: (hash: String, masking: Bool, text: String)] = [:]
+    @ObservationIgnored var orcaMcpSourceByID: [String: McpServerEntry] = [:]
+    @ObservationIgnored var orcaMcpMirrorsBySourceID: [String: [McpServerEntry]] = [:]
+    /// Global agent definitions from the last scan/init in catalog order —
+    /// avoids re-running Orca disk I/O via `AgentRegistry.definitions` on UI renders.
+    private(set) var catalogDefinitions: [AgentDefinition] = []
+    /// Non-Orca agent definitions in catalog order (for pickers/analysis).
+    var editableCatalogDefinitions: [AgentDefinition] {
+        catalogDefinitions.filter { !OrcaIntegration.isOrcaAgentID($0.id) }
+    }
+    /// Selected Orca Claude agent IDs resolved during scan (zero disk I/O in views).
+    private(set) var selectedOrcaAgentIDs: Set<String> = []
+    /// Cached `agentID → displayName` map from `catalogDefinitions`.
+    @ObservationIgnored private var definitionNamesByID: [String: String] = [:]
+
+    func agentDisplayName(for familyID: String) -> String {
+        definitionNamesByID[familyID] ?? familyID
+    }
     /// Unified workspace scope across Command Center, MCP Hub, Knowledge, Security & Agents.
     /// Empty string means Global; otherwise a registered `projectRoots` path.
     var activeProjectRoot: String = {
@@ -254,8 +277,9 @@ final class ConfigStore {
          historyKeyProvider: (any HistoryKeyProvider)? = nil) {
         self.notifier = notifier
         self.historyKeyProvider = historyKeyProvider
+        let initialCatalog = AgentRegistry.definitions
         var tracked = Set<String>()
-        for def in AgentRegistry.definitions {
+        for def in initialCatalog {
             for src in def.sources { tracked.insert(src.expandedPath) }
         }
         snapshots = SnapshotStore(keyProvider: historyKeyProvider, isPathTracked: {
@@ -271,7 +295,9 @@ final class ConfigStore {
         watcher.onAttachedCount = { [weak self] n in
             Task { @MainActor in self?.watchedCount = n }
         }
-        for def in AgentRegistry.definitions { definitions[def.id] = def }
+        catalogDefinitions = initialCatalog
+        definitionNamesByID = Dictionary(initialCatalog.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+        for def in initialCatalog { definitions[def.id] = def }
         notifier?.configure()
         notifier?.onSelect = { [weak self] path in self?.openFile(path) }
         // One-time audit: tighten permissions on history written by older
@@ -585,9 +611,28 @@ final class ConfigStore {
     }
 
     func knowledgeAnalysis(_ context: AnalysisContext, configuration: ConfigurationAnalysis) -> KnowledgeAnalysis {
-        KnowledgeInspector.build(context: context, agents: agents, configuration: configuration) { path in
+        let aRev = analysisRevision
+        let wRev = workspaceRevision
+        let _ = agents
+        let _ = documents
+        var hasher = Hasher()
+        hasher.combine(configuration.context)
+        hasher.combine(configuration.settings.count)
+        for src in configuration.sources {
+            hasher.combine(src.path)
+            hasher.combine(src.state)
+        }
+        let configSig = hasher.finalize()
+        if let cached = knowledgeAnalysisCache[context],
+           cached.analysisRev == aRev, cached.workspaceRev == wRev, cached.configSig == configSig {
+            return cached.value
+        }
+        let value = KnowledgeInspector.build(context: context, agents: agents, configuration: configuration) { path in
             self.documents[path]?.text ?? (try? Parsers.readText(at: path))
         }
+        if knowledgeAnalysisCache.count > 24 { knowledgeAnalysisCache.removeAll(keepingCapacity: true) }
+        knowledgeAnalysisCache[context] = (aRev, wRev, configSig, value)
+        return value
     }
 
     func searchCatalog(_ query: String) async -> [CatalogSearchHit] {
@@ -622,21 +667,35 @@ final class ConfigStore {
     }
 
     func configurationAnalysis(_ context: AnalysisContext) -> ConfigurationAnalysis {
-        ConfigurationResolver.analyze(context) { path in
+        let rev = analysisRevision
+        let _ = documents
+        if let cached = configurationAnalysisCache[context], cached.revision == rev {
+            return cached.value
+        }
+        let value = ConfigurationResolver.analyze(context) { path in
             if let document = self.documents[path] { return document }
             guard let text = try? Parsers.readText(at: path) else { return nil }
             let parsed = Parsers.parse(text, format: AgentRegistry.inferFormat(path: path))
             return ConfigDocument(text: text, tree: parsed.tree, parseError: parsed.error,
                                   loadedAt: Date(), hash: SnapshotStore.sha256(text))
         }
+        if configurationAnalysisCache.count > 32 { configurationAnalysisCache.removeAll(keepingCapacity: true) }
+        configurationAnalysisCache[context] = (rev, value)
+        return value
     }
 
     /// Hooks of every agent for the global context (`projectRoot` empty) or
     /// a registered project plus the global layers it inherits (issue #22).
     func hookMap(projectRoot: String) -> [HookMapEntry] {
+        let _ = agents
+        let _ = documents
+        let rev = workspaceRevision
+        if let cached = hookMapCache[projectRoot], cached.revision == rev {
+            return cached.value
+        }
         var seen = Set<String>()
         var sources: [HookMapSource] = []
-        let names = Dictionary(AgentRegistry.definitions.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+        let names = definitionNamesByID
         for agent in agents where agent.projectRoot == nil || agent.projectRoot == projectRoot {
             let family = agent.id.components(separatedBy: "::")[0]
             let name = names[family] ?? agent.name
@@ -648,18 +707,21 @@ final class ConfigStore {
                 let hookDocument = standaloneDevinHooks ? ["hooks": tree] : tree
                 guard hookDocument["hooks"] is [String: Any] else { continue }
                 sources.append(.init(agentID: family, agentName: name, path: file.path, tree: hookDocument,
-                                     orca: orcaHookSource(for: file.path)))
+                                     orca: orcaHookSource(for: file.path, agentID: agent.id)))
             }
         }
-        return HookMap.build(sources, projectRoot: projectRoot.isEmpty ? nil : projectRoot)
+        let result = HookMap.build(sources, projectRoot: projectRoot.isEmpty ? nil : projectRoot)
+        if hookMapCache.count > 16 { hookMapCache.removeAll(keepingCapacity: true) }
+        hookMapCache[projectRoot] = (rev, result)
+        return result
     }
 
     /// Account and origin of a hooks file inside an Orca home: copied files
     /// (`settings.json`) are compared with their original so inherited hooks
     /// are not shown as new ones.
-    private func orcaHookSource(for path: String) -> OrcaHookSource? {
+    private func orcaHookSource(for path: String, agentID: String) -> OrcaHookSource? {
         guard let home = OrcaIntegration.home(containing: path) else { return nil }
-        let selected = home.kind == .claude && OrcaIntegration.isSelectedClaudeHome(home.path, root: OrcaIntegration.root)
+        let selected = home.kind == .claude && selectedOrcaAgentIDs.contains(agentID)
         let relation = OrcaIntegration.relation(for: path)
         let origin = relation == .mirroredCopy || relation == .mergedState ? OrcaIntegration.sourcePath(for: path) : nil
         return OrcaHookSource(account: OrcaIntegration.accountLabel(home), selected: selected, originPath: origin,
@@ -671,6 +733,51 @@ final class ConfigStore {
         if let tree = documents[path]?.tree as? [String: Any] { return tree }
         guard let text = try? Parsers.readText(at: path) else { return nil }
         return Parsers.parse(text, format: AgentRegistry.inferFormat(path: path)).tree as? [String: Any]
+    }
+
+    /// Cached parsed root object for the current text of `path` (reusing
+    /// `doc.tree` when unedited, or parsing at most once per unique text).
+    func parsedTree(for path: String, format: ConfigFormat? = nil) -> [String: Any]? {
+        let fmt = format ?? self.format(for: path)
+        if let draft = edits[path] {
+            if let hit = lazyParsedCache[path], hit.format == fmt, hit.text == draft {
+                return hit.tree
+            }
+            let tree = Parsers.parse(draft, format: fmt).tree as? [String: Any]
+            if lazyParsedCache.count > 32 { lazyParsedCache.removeAll(keepingCapacity: true) }
+            lazyParsedCache[path] = (draft, fmt, tree)
+            return tree
+        }
+        guard let doc = documents[path] else { return nil }
+        if let tree = doc.tree as? [String: Any] { return tree }
+        guard doc.parseError == nil, fmt.isStructured else { return nil }
+        // Heavy volatile file skipped scan-time parsing: parse once and cache.
+        if let hit = lazyParsedCache[path], hit.format == fmt, hit.text == doc.text {
+            return hit.tree
+        }
+        let tree = Parsers.parse(doc.text, format: fmt).tree as? [String: Any]
+        if lazyParsedCache.count > 32 { lazyParsedCache.removeAll(keepingCapacity: true) }
+        lazyParsedCache[path] = (doc.text, fmt, tree)
+        return tree
+    }
+
+    /// Cached masked text for read-only / preview views, reusing the already
+    /// parsed tree so JSON/TOML files are never re-parsed on render.
+    func maskedText(for path: String, masking: Bool) -> String {
+        let raw = text(for: path)
+        guard masking, !raw.isEmpty else { return raw }
+        let doc = documents[path]
+        let isEdited = edits[path] != nil
+        let keyHash = isEdited ? SnapshotStore.sha256(raw) : (doc?.hash ?? SnapshotStore.sha256(raw))
+        if let hit = maskedTextCache[path], hit.hash == keyHash, hit.masking == masking {
+            return hit.text
+        }
+        let fmt = format(for: path)
+        let preTree = isEdited ? nil : doc?.tree
+        let masked = Secrets.maskText(raw, format: fmt, masking: masking, preParsedTree: preTree)
+        if maskedTextCache.count > 64 { maskedTextCache.removeAll(keepingCapacity: true) }
+        maskedTextCache[path] = (keyHash, masking, masked)
+        return masked
     }
 
     // MARK: - scanning
@@ -685,6 +792,12 @@ final class ConfigStore {
         var knownTexts: [String: String]
         /// Documents already loaded, re-linted off the main actor.
         var knownDocuments: UncheckedSendable<[String: ConfigDocument]>
+        /// Previous scan's lint memos: reused for unchanged documents whose
+        /// lint does not consult disk (hooks, `~/.orca`, Orca Codex baseline).
+        var knownLintMemo: UncheckedSendable<[String: ScannedLint]>
+        /// Cached volatile MCP extraction keyed by `agentID|path`, reused when
+        /// the file's hash hasn't changed (avoids reparsing huge `.claude.json`).
+        var knownVolatileMcp: UncheckedSendable<[String: (hash: String, entries: [McpServerEntry], projectKeys: Set<String>?)]>
         var mutedLintRules: [String: Set<String>]
         /// Histories already in memory are not re-read.
         var knownHistories: Set<String>
@@ -734,6 +847,8 @@ final class ConfigStore {
     /// touching store state; `apply(_:)` publishes it on the main actor.
     struct ScanResult: @unchecked Sendable {
         var generation: Int
+        var catalogDefinitions: [AgentDefinition] = []
+        var selectedOrcaAgentIDs: Set<String> = []
         var definitions: [String: AgentDefinition] = [:]
         var projectDefinitionIDs: Set<String> = []
         var agents: [Agent] = []
@@ -750,6 +865,7 @@ final class ConfigStore {
         var volatileMcpEntries: [McpServerEntry] = []
         /// `projects` keys of each parsed volatile state file (Orca MCP origins).
         var volatileProjectKeys: [String: Set<String>] = [:]
+        var volatileMcpCache: [String: (hash: String, entries: [McpServerEntry], projectKeys: Set<String>?)] = [:]
         /// Watch plan, computed here so `apply` does no filesystem checks.
         var treeRoots: [String] = []
         var missingSourceDirectories: Set<String> = []
@@ -765,7 +881,10 @@ final class ConfigStore {
         refreshGeneration += 1
         return ScanInput(generation: refreshGeneration, projectRoots: projectRoots,
                          selectedPath: selectedPath, knownTexts: documents.mapValues(\.text),
-                         knownDocuments: UncheckedSendable(documents), mutedLintRules: mutedLintRules,
+                         knownDocuments: UncheckedSendable(documents),
+                         knownLintMemo: UncheckedSendable(lintMemo),
+                         knownVolatileMcp: UncheckedSendable(volatileMcpScanCache),
+                         mutedLintRules: mutedLintRules,
                          knownHistories: Set(histories.keys), snapshots: UncheckedSendable(snapshots),
                          historyEnabled: AppSettings.historyEnabled, excludedHistoryPaths: excludedHistoryPaths)
     }
@@ -840,6 +959,7 @@ final class ConfigStore {
             var result = ScanResult(generation: input.generation)
             // The catalog is rebuilt with Orca I/O on every access: once per pass.
             let catalog = AgentRegistry.definitions
+            result.catalogDefinitions = catalog
             result.definitions = Dictionary(uniqueKeysWithValues: catalog.map { ($0.id, $0) })
             // Global agents and each registered project are independent trees:
             // discover them concurrently (index 0 = global, then projects).
@@ -867,6 +987,16 @@ final class ConfigStore {
                 return ([], ProjectScan(notices: scan.notices, directories: directories, found: found))
             }
             result.agents = discovered[0].global
+            let orcaRoot = OrcaIntegration.root
+            if let selectedHome = OrcaIntegration.selectedClaudeHome(root: orcaRoot) {
+                let canonicalSelected = AppPaths.canonicalPath(selectedHome) ?? (selectedHome as NSString).standardizingPath
+                for agent in result.agents where OrcaIntegration.isOrcaAgentID(agent.id) && agent.id.hasPrefix("claude-code") {
+                    if agent.detectionPath == selectedHome ||
+                        (AppPaths.canonicalPath(agent.detectionPath) ?? (agent.detectionPath as NSString).standardizingPath) == canonicalSelected {
+                        result.selectedOrcaAgentIDs.insert(agent.id)
+                    }
+                }
+            }
             for (root, entry) in zip(roots, discovered.dropFirst()) {
                 guard let project = entry.project else { continue }
                 result.projectDiscoveryNotices[root] = Array(Set(project.notices)).sorted { ($0.manifest, $0.problem.rawValue) < ($1.manifest, $1.problem.rawValue) }
@@ -896,8 +1026,8 @@ final class ConfigStore {
                     fileNamesByDirectory[(path as NSString).deletingLastPathComponent, default: []].insert((path as NSString).lastPathComponent)
                 }
                 for directory in directories {
-                    var isDir: ObjCBool = false
-                    if FileManager.default.fileExists(atPath: directory, isDirectory: &isDir), isDir.boolValue {
+                    var st = stat()
+                    if stat(directory, &st) == 0, (st.st_mode & S_IFMT) == S_IFDIR {
                         existingDirectories.append(directory)
                     } else { result.missingSourceDirectories.insert(directory) }
                 }
@@ -951,6 +1081,8 @@ final class ConfigStore {
                 guard input.historyEnabled, let f = firstListing[path] else { return false }
                 return !f.volatile && !f.excludeFromHistory && !input.excludedHistoryPaths.contains(path)
             }
+            let currentLanguage = Loc.backgroundLanguage
+            let knownMemos = input.knownLintMemo.value
             let lints: [ScannedLint] = parallelMap(lintTargets.count + 1) { index in
                 if index == lintTargets.count {
                     histories = input.snapshots.value.loadHistories(for: historyPaths)
@@ -966,6 +1098,12 @@ final class ConfigStore {
                 let muted = input.mutedLintRules[f.path] ?? []
                 let source: (text: String, tree: Any?, error: String?, hash: String)
                 if let doc = input.knownDocuments.value[f.path] {
+                    // Reuse prior lint when content, muted rules, and language
+                    // are unchanged and the file's lint does not consult disk.
+                    if let memo = knownMemos[f.path], !memo.dependsOnDisk,
+                       memo.hash == doc.hash, memo.muted == muted, memo.language == currentLanguage {
+                        return memo
+                    }
                     source = (doc.text, doc.tree, doc.parseError, doc.hash)
                 } else {
                     let pre = preloaded[f.path]!
@@ -980,10 +1118,20 @@ final class ConfigStore {
             }
             // Parse volatile files once per scan so their MCP entries appear in
             // the index (we skip per-event reparsing of these heavy files).
-            // A loaded or preloaded tree is reused; each path parses at most once.
+            // A loaded or preloaded tree is reused; unchanged files reuse the
+            // prior scan's extracted MCP entries without reparsing.
+            let prevVolatileCache = input.knownVolatileMcp.value
             var volatileTrees: [String: [String: Any]?] = [:]
             for agent in result.agents {
                 for f in agent.files where f.exists && f.volatile {
+                    let cacheKey = agent.id + "|" + f.path
+                    let currentHash = input.knownDocuments.value[f.path]?.hash ?? result.preloaded[f.path]?.hash
+                    if let currentHash, let hit = prevVolatileCache[cacheKey], hit.hash == currentHash {
+                        result.volatileMcpEntries += hit.entries
+                        if let keys = hit.projectKeys { result.volatileProjectKeys[f.path] = keys }
+                        result.volatileMcpCache[cacheKey] = hit
+                        continue
+                    }
                     if volatileTrees[f.path] == nil {
                         let known = input.knownDocuments.value[f.path]
                         let text = known?.text ?? result.preloaded[f.path]?.text ?? (try? Parsers.readText(at: f.path))
@@ -993,9 +1141,14 @@ final class ConfigStore {
                         } else { volatileTrees[f.path] = .some(nil) }
                     }
                     guard let tree = volatileTrees[f.path] ?? nil else { continue }
-                    result.volatileMcpEntries += mcpEntries(in: tree, agentID: agent.id,
-                                                            agentName: agent.name, sourcePath: f.path)
-                    result.volatileProjectKeys[f.path] = projectKeys(in: tree)
+                    let entries = mcpEntries(in: tree, agentID: agent.id,
+                                             agentName: agent.name, sourcePath: f.path)
+                    let pKeys = projectKeys(in: tree)
+                    result.volatileMcpEntries += entries
+                    result.volatileProjectKeys[f.path] = pKeys
+                    if let currentHash {
+                        result.volatileMcpCache[cacheKey] = (currentHash, entries, pKeys)
+                    }
                 }
             }
             return result
@@ -1024,51 +1177,106 @@ final class ConfigStore {
     private func apply(_ result: ScanResult) {
         publishingScan = true
         defer { publishingScan = false }
-        analysisRevision += 1
+        catalogDefinitions = result.catalogDefinitions
+        definitionNamesByID = Dictionary(result.catalogDefinitions.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+        selectedOrcaAgentIDs = result.selectedOrcaAgentIDs
         definitions = result.definitions
         projectDefinitionIDs = result.projectDefinitionIDs
         projectDiscoveryNotices = result.projectDiscoveryNotices
         projectScanDirectories = result.projectScanDirectories
-        agents = result.agents
-        rebuildFileIndex()
         lintMemo = result.lint
         sourceDirectoryGlobs = result.sourceDirectoryGlobs
         agentWatchDirectories = result.sourceDirectories
-        for index in agents.indices {
-            agents[index].files = agents[index].files.map { applyingDocumentDiagnostics($0) }
-        }
+
+        // Batch-prepare documents, histories, and file diagnostics in local
+        // containers before publishing once — avoids 500+ CoW copies of `agents`
+        // and 500+ `@Observable` mutations during first launch.
+        var nextAgents = result.agents
+        var nextDocuments = documents
+        var nextHistories = histories
+        var nextHistoryErrors = historyErrors
+        var nextSaveErrors = saveErrors
+        var fallbackLoadPaths: [String] = []
+        var baselinePaths: [(path: String, text: String)] = []
+        let now = Date()
+
         fileOwners.removeAll(); dirOwners.removeAll(); fileSource.removeAll()
-        // Priority order for the watcher's descriptor budget: tracked files,
-        // then source directories. Project folders go to the tree watcher.
         var watchPaths: [String] = []
         var sourceDirectories: [String] = []
-        for agent in agents {
-            for p in result.sourceDirectories[agent.id] ?? [] {
-                dirOwners[p] = agent.id
+        for ai in nextAgents.indices {
+            let agentID = nextAgents[ai].id
+            for p in result.sourceDirectories[agentID] ?? [] {
+                dirOwners[p] = agentID
                 sourceDirectories.append(p)
             }
-            for f in agent.files {
-                registerFilePolicy(f, agentID: agent.id)
+            for fi in nextAgents[ai].files.indices {
+                let f = nextAgents[ai].files[fi]
+                registerFilePolicy(f, agentID: agentID)
                 watchPaths.append(f.path)
-            }
-        }
-        watcher.watch(watchPaths + sourceDirectories.filter(result.missingSourceDirectories.contains))
-        treeWatcher.watch(result.treeRoots)
-        if selectedAgentID == nil { selectedAgentID = Self.overviewID }
-        for agent in agents {
-            for f in agent.files where f.exists && f.size < 2_000_000 && documents[f.path] == nil {
-                if let pre = result.preloaded[f.path] {
-                    installDocument(f.path, preloaded: pre)
-                } else if let error = result.readErrors[f.path] {
-                    saveErrors[f.path] = L(error)
-                } else {
-                    // Known when the scan started but dropped since.
-                    _ = load(f.path)
+                guard f.exists else { continue }
+                if f.size < 2_000_000, nextDocuments[f.path] == nil {
+                    if let pre = result.preloaded[f.path] {
+                        let doc = ConfigDocument(
+                            text: pre.text, tree: pre.tree,
+                            parseError: Parsers.localizedError(pre.parseError),
+                            loadedAt: now, hash: pre.hash
+                        )
+                        nextDocuments[f.path] = doc
+                        if nextHistories[f.path] == nil, let history = pre.history {
+                            switch history {
+                            case .success(let versions):
+                                nextHistories[f.path] = versions
+                                nextHistoryErrors.removeValue(forKey: f.path)
+                            case .failure(let error):
+                                nextHistories[f.path] = []
+                                nextHistoryErrors[f.path] = error.message
+                            }
+                        }
+                        if keepsHistory(f), nextHistoryErrors[f.path] == nil,
+                           (nextHistories[f.path]?.isEmpty ?? true) {
+                            baselinePaths.append((f.path, pre.text))
+                        }
+                    } else if let error = result.readErrors[f.path] {
+                        nextSaveErrors[f.path] = L(error)
+                    } else {
+                        fallbackLoadPaths.append(f.path)
+                    }
+                }
+                if let doc = nextDocuments[f.path] {
+                    let lint = memoizedLint(path: f.path, text: doc.text, tree: doc.tree,
+                                            parseError: doc.parseError, hash: doc.hash, format: f.format)
+                    nextAgents[ai].files[fi].issues = lint.issues
+                    nextAgents[ai].files[fi].managedBlocks = lint.managed
                 }
             }
         }
+
+        documents = nextDocuments
+        histories = nextHistories
+        historyErrors = nextHistoryErrors
+        saveErrors = nextSaveErrors
+        agents = nextAgents
+        rebuildFileIndex()
+        analysisRevision += 1
+
+        watcher.watch(watchPaths + sourceDirectories.filter(result.missingSourceDirectories.contains))
+        treeWatcher.watch(result.treeRoots)
+        if selectedAgentID == nil { selectedAgentID = Self.overviewID }
+
+        for (path, text) in baselinePaths where historyErrors[path] == nil && (histories[path]?.isEmpty ?? true) {
+            do {
+                try recordSnapshot(path: path, content: text, origin: .baseline, changes: [])
+            } catch {
+                historyErrors[path] = error.localizedDescription
+            }
+        }
+        for path in fallbackLoadPaths where documents[path] == nil {
+            _ = load(path)
+        }
+
         volatileMcpEntries = result.volatileMcpEntries
         volatileProjectKeys = result.volatileProjectKeys
+        volatileMcpScanCache = result.volatileMcpCache
         rebuildMcpIndex()
     }
 
@@ -1097,6 +1305,7 @@ final class ConfigStore {
         guard background else { refresh(); return }
         // Hide it right away; the scan then rebuilds owners and watch lists.
         agents.removeAll { $0.projectRoot == path }
+        rebuildFileIndex()
         scheduleRefresh()
     }
 
@@ -1167,6 +1376,7 @@ final class ConfigStore {
 
     private var volatileMcpEntries: [McpServerEntry] = []
     @ObservationIgnored private var volatileProjectKeys: [String: Set<String>] = [:]
+    @ObservationIgnored private var volatileMcpScanCache: [String: (hash: String, entries: [McpServerEntry], projectKeys: Set<String>?)] = [:]
 
     /// Origin of each MCP server of an Orca home (keyed by entry id),
     /// recomputed with the index.
@@ -1228,6 +1438,27 @@ final class ConfigStore {
                 volatileProjectKeys[path] ?? (documents[path]?.tree as? [String: Any]).flatMap(Self.projectKeys(in:))
             }, baseline: OrcaIntegration.readCodexBaseline(home:))
             : [:]
+        // Pre-index Orca source ↔ mirror relationships in O(N) so views never scan `mcpIndex` per card.
+        orcaMcpSourceByID.removeAll(keepingCapacity: true)
+        orcaMcpMirrorsBySourceID.removeAll(keepingCapacity: true)
+        if !orcaMcpOrigins.isEmpty {
+            struct SourceKey: Hashable { let path: String; let keyPath: [String]; let name: String }
+            var regularByKey: [SourceKey: McpServerEntry] = [:]
+            for entry in mcpIndex where !OrcaIntegration.isOrcaAgentID(entry.agentID) {
+                let k = SourceKey(path: entry.sourcePath, keyPath: entry.sourceKeyPath, name: entry.name)
+                if regularByKey[k] == nil { regularByKey[k] = entry }
+            }
+            for entry in mcpIndex where OrcaIntegration.isOrcaAgentID(entry.agentID) {
+                guard let sourcePath = OrcaIntegration.sourcePath(for: entry.sourcePath) else { continue }
+                let k = SourceKey(path: sourcePath, keyPath: entry.sourceKeyPath, name: entry.name)
+                if let regular = regularByKey[k] {
+                    orcaMcpSourceByID[entry.id] = regular
+                    if orcaMcpOrigins[entry.id] == .mirrored {
+                        orcaMcpMirrorsBySourceID[regular.id, default: []].append(entry)
+                    }
+                }
+            }
+        }
     }
 
     /// Extract MCP entries from a parsed tree.
@@ -1531,7 +1762,8 @@ final class ConfigStore {
         _ = orcaMcpOrigins
         if let cached = divergenceCache[projectRoot], cached.revision == workspaceRevision { return cached.value }
         let value = DivergenceDetector.detect(agents: agents, scope: projectRoot,
-                                              mcp: McpComparison.sources(index.filter { !isOrcaMirror($0) }, project: projectRoot)) { documents[$0]?.text }
+                                              mcp: McpComparison.sources(index.filter { !isOrcaMirror($0) }, project: projectRoot),
+                                              agentNames: definitionNamesByID) { documents[$0]?.text }
         divergenceCache[projectRoot] = (workspaceRevision, value)
         return value
     }
@@ -1695,6 +1927,7 @@ final class ConfigStore {
             notes: def.notes, projectRoot: agents[idx].projectRoot, submodulePath: agents[idx].submodulePath
         )
         agents[idx] = updated
+        rebuildFileIndex()
         for f in updated.files where !oldPaths.contains(f.path) {
             fileOwners[f.path] = agentID
         }
@@ -1774,8 +2007,8 @@ final class ConfigStore {
         var existing: [String] = []
         var missing: [String] = []
         for directory in directories {
-            var isDir: ObjCBool = false
-            if FileManager.default.fileExists(atPath: directory, isDirectory: &isDir), isDir.boolValue {
+            var st = stat()
+            if stat(directory, &st) == 0, (st.st_mode & S_IFMT) == S_IFDIR {
                 existing.append(directory)
             } else { missing.append(directory) }
         }
@@ -1924,20 +2157,32 @@ final class ConfigStore {
         edits[path] ?? documents[path]?.text ?? ""
     }
 
-    private func trackedFile(for path: String) -> TrackedFile? {
+    func trackedFile(for path: String) -> TrackedFile? {
         fileLocation(path).map { agents[$0.agent].files[$0.file] }
+    }
+
+    /// All agents that list `path`, resolved in O(1) via `pathOwnerAgents`.
+    func ownerAgents(for path: String) -> [Agent] {
+        if fileIndex.isEmpty && !agents.isEmpty { rebuildFileIndex() }
+        guard let indices = pathOwnerAgents[path] else { return [] }
+        return indices.compactMap { agents.indices.contains($0) ? agents[$0] : nil }
     }
 
     /// First (agent, file) position of each tracked path. Validated on every
     /// lookup and rebuilt when `agents` changed shape, so it never returns a
     /// stale entry; turns per-file lookups during preload from O(n) into O(1).
     @ObservationIgnored private var fileIndex: [String: (agent: Int, file: Int)] = [:]
+    @ObservationIgnored private var pathOwnerAgents: [String: [Int]] = [:]
 
     private func rebuildFileIndex() {
         fileIndex.removeAll(keepingCapacity: true)
+        pathOwnerAgents.removeAll(keepingCapacity: true)
         for (ai, agent) in agents.enumerated() {
-            for (fi, file) in agent.files.enumerated() where fileIndex[file.path] == nil {
-                fileIndex[file.path] = (ai, fi)
+            for (fi, file) in agent.files.enumerated() {
+                if fileIndex[file.path] == nil {
+                    fileIndex[file.path] = (ai, fi)
+                }
+                pathOwnerAgents[file.path, default: []].append(ai)
             }
         }
     }
@@ -2408,8 +2653,8 @@ final class ConfigStore {
 
     /// Also a test seam: suites call it directly to simulate watcher events.
     func handleFileChanged(_ path: String) {
-        let fm = FileManager.default
-        guard fm.fileExists(atPath: path) else {
+        var st = stat()
+        guard stat(path, &st) == 0 else {
             largeLoads[path]?.cancel(); loadTokens.removeValue(forKey: path); loadingPaths.remove(path)
             let previous = documents[path]?.text
             updateFileMeta(path: path) {
@@ -2429,11 +2674,18 @@ final class ConfigStore {
             return
         }
         if savingPaths.contains(path) { return }
-        let attributes = try? fm.attributesOfItem(atPath: path)
-        updateFileMeta(path: path) {
-            $0.exists = true
-            $0.size = (attributes?[.size] as? NSNumber)?.int64Value ?? 0
-            $0.mtime = attributes?[.modificationDate] as? Date
+        let fileSize = Int64(st.st_size)
+        let fileMtime = Date(timeIntervalSince1970: TimeInterval(st.st_mtimespec.tv_sec)
+                             + TimeInterval(st.st_mtimespec.tv_nsec) / 1_000_000_000)
+        if let existing = trackedFile(for: path),
+           existing.exists && existing.size == fileSize && existing.mtime == fileMtime {
+            // Avoid mutating `agents` (and bumping `workspaceRevision`) when metadata didn't change.
+        } else {
+            updateFileMeta(path: path) {
+                $0.exists = true
+                $0.size = fileSize
+                $0.mtime = fileMtime
+            }
         }
         if usesBackgroundProcessing(path) { loadLargeFile(path); return }
         let newText: String
@@ -2448,34 +2700,53 @@ final class ConfigStore {
             return
         }
 
+        let oldDoc = documents[path]
+        let oldText = oldDoc?.text
+
+        // Fast path for unchanged content (touch or folder event re-checking every
+        // file in it): avoid SHA-256 + reparsing + revision bumps when identical.
+        if let oldDoc, oldText == newText {
+            if let pending = selfWriteHashes[path], pending == oldDoc.hash {
+                selfWriteHashes.removeValue(forKey: path)
+                return
+            }
+            let format = format(for: path)
+            if oldDoc.parseError == nil, oldDoc.tree != nil || ![.json, .jsonc, .toml].contains(format) {
+                let muted = mutedLintRules[path] ?? []
+                if let memo = lintMemo[path], memo.hash == oldDoc.hash, memo.muted == muted,
+                   memo.language == Loc.shared.lang, !memo.dependsOnDisk {
+                    return
+                }
+                let lint = memoizedLint(path: path, text: newText, tree: oldDoc.tree, parseError: nil,
+                                        hash: oldDoc.hash, format: format)
+                if let current = trackedFile(for: path),
+                   current.issues != lint.issues || current.managedBlocks != lint.managed {
+                    updateFileMeta(path: path) { f in
+                        f.issues = lint.issues
+                        f.managedBlocks = lint.managed
+                    }
+                }
+                return
+            }
+            reload(path, origin: nil)
+            return
+        }
+
         let newHash = SnapshotStore.sha256(newText)
 
         // self-write → silent refresh
         if let pending = selfWriteHashes[path], pending == newHash {
             selfWriteHashes.removeValue(forKey: path)
-            reload(path, origin: nil)
-            return
-        }
-
-        let oldText = documents[path]?.text
-        guard oldText != newText || documents[path] == nil else {
-            // Same text (a touch, or a folder event re-checking every file in
-            // it): parsing is deterministic, so keep the tree instead of
-            // reading and parsing again. A skipped heavy volatile parse or a
-            // parse error still goes through a full reload.
             let format = format(for: path)
-            if let doc = documents[path], doc.parseError == nil,
-               doc.tree != nil || ![.json, .jsonc, .toml].contains(format) {
-                _ = installParsed(path, text: newText, tree: doc.tree, parseError: nil, hash: newHash, format: format)
-            } else {
-                reload(path, origin: nil)
-            }
+            let tf = trackedFile(for: path)
+            let heavyVolatile = (tf?.volatile ?? false) && newText.utf8.count > 300_000 && path != selectedPath
+            let parsed = heavyVolatile ? (tree: Any?.none, error: String?.none) : Parsers.parse(newText, format: format)
+            _ = installParsed(path, text: newText, tree: parsed.tree, parseError: parsed.error, hash: newHash, format: format)
             return
         }
 
         // diff vs what we had
         let format = format(for: path)
-        let oldDoc = documents[path]
         let tf = trackedFile(for: path)
 
         // Throttle: for big volatile files, only compute a tree diff while the
@@ -2507,7 +2778,9 @@ final class ConfigStore {
                                                previousContent: oldText,
                                                diskContent: newText)
 
-        reload(path, origin: nil)
+        // Reuse the already-read text and parsed tree instead of reading & parsing again via `reload`.
+        _ = installParsed(path, text: newText, tree: newParsed.tree, parseError: newParsed.error,
+                          hash: newHash, format: format)
         refreshVolatileMcp(path: path)
         rebuildMcpIndex()
 

@@ -76,9 +76,18 @@ struct SettingCatalogEntry: Identifiable {
     let key: String
     let doc: DocsCatalog.KeyDoc
     let spec: SettingSpec
+    let segments: [String]
+    let placeholders: [String]
     var id: String { key }
-    var segments: [String] { key.split(separator: ".").map(String.init) }
-    var placeholders: [String] { segments.filter(Self.isPlaceholder) }
+
+    init(key: String, doc: DocsCatalog.KeyDoc, spec: SettingSpec) {
+        self.key = key
+        self.doc = doc
+        self.spec = spec
+        let segs = key.split(separator: ".").map(String.init)
+        self.segments = segs
+        self.placeholders = segs.filter(Self.isPlaceholder)
+    }
 
     static func isPlaceholder(_ segment: String) -> Bool {
         segment.hasPrefix("<") && segment.hasSuffix(">")
@@ -128,25 +137,47 @@ extension DocsCatalog {
         }
     }
 
+    private struct SettingsCatalogKey: Hashable {
+        let kind: ConfigFileContext.SettingsKind
+        let scope: SettingSpec.Scope
+    }
+    private static let settingsCatalogLock = NSLock()
+    nonisolated(unsafe) private static var settingsCatalogCache: [SettingsCatalogKey: [SettingCatalogEntry]] = [:]
+
     /// Every documented key that may be added to this file, sorted by topic
     /// and key: the official reference plus curated sub-fields that carry a
     /// spec. Nil when no reference covers the file. Deprecated keys, keys for
     /// other scopes and array-of-table members are left out.
     static func settingsCatalog(filePath: String) -> [SettingCatalogEntry]? {
-        guard let table = referenceTable(filePath: filePath),
+        guard let kind = ConfigFileContext.settingsKind(for: filePath),
+              let table = referenceTable(filePath: filePath),
               let scope = settingsScope(filePath: filePath) else { return nil }
+        let cacheKey = SettingsCatalogKey(kind: kind, scope: scope)
+        settingsCatalogLock.lock()
+        if let hit = settingsCatalogCache[cacheKey] {
+            settingsCatalogLock.unlock()
+            return hit
+        }
+        settingsCatalogLock.unlock()
+
+        let lookup = keyLookup(for: filePath)
         var specs = table.mapValues(\.spec)
         for (key, doc) in curatedKeys(filePath: filePath) where specs[key] == nil {
             if let spec = doc.spec { specs[key] = spec }
         }
-        return specs.compactMap { key, spec -> SettingCatalogEntry? in
+        let entries = specs.compactMap { key, spec -> SettingCatalogEntry? in
             guard spec.scopes.contains(scope), !spec.deprecated, spec.kind != .other,
                   !key.contains("[]") else { return nil }
             let path = key.split(separator: ".").map(String.init)
-            guard var doc = keyDoc(filePath: filePath, keyPath: path) else { return nil }
+            guard var doc = lookup.doc(for: path) else { return nil }
             if doc.spec == nil { doc.spec = spec }
             return SettingCatalogEntry(key: key, doc: doc, spec: spec)
         }
         .sorted { ($0.spec.topic, $0.key) < ($1.spec.topic, $1.key) }
+
+        settingsCatalogLock.lock()
+        settingsCatalogCache[cacheKey] = entries
+        settingsCatalogLock.unlock()
+        return entries
     }
 }

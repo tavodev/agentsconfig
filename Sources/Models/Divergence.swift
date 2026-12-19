@@ -53,11 +53,12 @@ struct Divergence: Identifiable {
     }
 
     static func detect(agents: [Agent], scope: String, mcp: [McpComparedSource],
+                       agentNames: [String: String]? = nil,
                        read: (String) -> String?) -> [Divergence] {
         let inScope = agents.filter { scope.isEmpty ? $0.projectRoot == nil : $0.projectRoot == scope && $0.submodulePath == nil }
         let families = Set(inScope.map(family))
-        // The catalog is rebuilt (touching disk) on every access: resolve names once per detection.
-        let names = Dictionary(AgentRegistry.definitions.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+        // Prefer caller-supplied cached names to avoid rebuilding the catalog (Orca disk I/O).
+        let names = agentNames ?? Dictionary(AgentRegistry.definitions.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
         func name(_ family: String) -> String { names[family] ?? family }
         return instructions(families: families, scope: scope, name: name, read: read)
             + skills(agents: inScope, families: families, scope: scope, name: name, read: read)
@@ -67,10 +68,29 @@ struct Divergence: Identifiable {
     static func family(_ agent: Agent) -> String { agent.id.components(separatedBy: "::")[0] }
 
     /// Trailing whitespace and line endings do not count as a difference.
+    /// Pure linear scan (no per-line regex).
     static func normalized(_ text: String) -> String {
-        text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
-            .map { $0.replacingOccurrences(of: #"\s+$"#, with: "", options: .regularExpression) }
-            .joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return "" }
+        let normalizedNL = text.utf8.contains(0x0D) ? text.replacingOccurrences(of: "\r\n", with: "\n") : text
+        var lines: [Substring] = []
+        var start = normalizedNL.startIndex
+        let end = normalizedNL.endIndex
+        while start <= end {
+            let nl = normalizedNL[start...].firstIndex(of: "\n") ?? end
+            var lineEnd = nl
+            while lineEnd > start {
+                let prev = normalizedNL.index(before: lineEnd)
+                if normalizedNL[prev].isWhitespace {
+                    lineEnd = prev
+                } else {
+                    break
+                }
+            }
+            lines.append(normalizedNL[start..<lineEnd])
+            if nl == end { break }
+            start = normalizedNL.index(after: nl)
+        }
+        return lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// A file made only of `@import` lines pointing at other members (e.g. a
@@ -126,8 +146,13 @@ struct Divergence: Identifiable {
         for (skill, present) in byName.sorted(by: { $0.key < $1.key }) {
             let missing = skillFamilies.subtracting(present.keys).filter(families.contains).sorted()
             let members = present.values.sorted { $0.family < $1.family }
-            let distinctPaths = Set(members.map { AppPaths.canonicalPath($0.path) ?? $0.path })
-            let differs = distinctPaths.count > 1 && Set(members.map { normalized($0.text) }).count > 1
+            let differs: Bool
+            if members.count <= 1 || Set(members.map(\.text)).count <= 1 {
+                differs = false
+            } else {
+                let distinctPaths = Set(members.map { AppPaths.canonicalPath($0.path) ?? $0.path })
+                differs = distinctPaths.count > 1 && Set(members.map { normalized($0.text) }).count > 1
+            }
             guard differs || !missing.isEmpty else { continue }
             out.append(.init(kind: .skills, scope: scope, subject: skill, members: members, missingFamilies: missing,
                              summary: differs ? "Copies of this skill differ between agents." : "This skill is installed for some agents only."))

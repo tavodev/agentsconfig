@@ -28,7 +28,7 @@ struct EditorView: View {
 
     private var path: String? {
         if let p = store.selectedPath,
-           selectedAgent == nil || agentListedFiles.contains(where: { $0.path == p }) || store.agents.contains(where: { $0.files.contains(where: { $0.path == p }) }) {
+           selectedAgent == nil || agentListedFiles.contains(where: { $0.path == p }) || store.trackedFile(for: p) != nil {
             return p
         }
         return agentListedFiles.first?.path
@@ -179,12 +179,12 @@ struct EditorView: View {
     }
 
     private func fileInfo(_ path: String) -> TrackedFile? {
-        store.agents.lazy.flatMap(\.files).first { $0.path == path }
+        store.trackedFile(for: path)
     }
 
     private func fileContext(_ path: String) -> String {
-        // Resolve ownership from the file, never from the sidebar's current filter.
-        let owners = store.agents.filter { $0.files.contains { $0.path == path } }
+        // Resolve ownership from the file in O(1), never from the sidebar's current filter.
+        let owners = store.ownerAgents(for: path)
         guard let agent = owners.first else {
             return path.replacingOccurrences(of: AppPaths.home, with: "~")
         }
@@ -237,7 +237,7 @@ struct EditorView: View {
                     Button(L("Go to Source")) { tab = .source }
                 }.padding(24).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if format == .markdown {
-                MarkdownPreview(text: Secrets.maskText(store.text(for: path), format: .markdown, masking: maskSecrets),
+                MarkdownPreview(text: store.maskedText(for: path, masking: maskSecrets),
                                 fileExists: fileInfo(path)?.exists ?? FileManager.default.fileExists(atPath: path),
                                 editSource: { tab = .source })
             } else if format != .json && format != .jsonc && format != .toml {
@@ -255,11 +255,11 @@ struct EditorView: View {
             if store.usesBackgroundProcessing(path) {
                 LargeSourceEditor(path: path, readOnly: store.isReadOnly(path))
             } else if store.isReadOnly(path) {
-                // read-only: show masked text — never editable
+                // read-only: show masked text — never editable (cached in store)
                 CodeEditor(
                     documentID: path,
                     text: .constant(store.usesBackgroundProcessing(path) && maskSecrets
-                        ? Secrets.maskedValue : Secrets.maskText(doc?.text ?? "", format: format, masking: maskSecrets)),
+                        ? Secrets.maskedValue : store.maskedText(for: path, masking: maskSecrets)),
                     format: format,
                     readOnly: true,
                     refreshToken: doc.map { $0.hash.hashValue ^ $0.loadedAt.hashValue } ?? 0,
@@ -580,8 +580,8 @@ private struct AgentFileStrip: View {
                 }
 
                 if !skillFiles.isEmpty {
-                    let groups = SkillGrouping.group(skillFiles, path: \.path, readOnly: \.readOnly, projectRoot: agent.projectRoot)
                     Menu {
+                        let groups = SkillGrouping.group(skillFiles, path: \.path, readOnly: \.readOnly, projectRoot: agent.projectRoot)
                         ForEach(groups) { group in
                             Section(L(group.origin.label)) {
                                 ForEach(group.items) { skill in
@@ -698,7 +698,7 @@ private struct InlineEffectivePrecedenceView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 } else {
-                    VStack(spacing: 0) {
+                    LazyVStack(spacing: 0) {
                         ForEach(Array(analysis.settings.enumerated()), id: \.element.id) { idx, setting in
                             DisclosureGroup {
                                 VStack(alignment: .leading, spacing: 6) {

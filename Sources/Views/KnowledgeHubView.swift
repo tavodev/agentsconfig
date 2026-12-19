@@ -13,6 +13,7 @@ struct KnowledgeHubView: View {
     @State private var context = AnalysisContext()
     @State private var analysis = ConfigurationAnalysis(context: AnalysisContext())
     @State private var knowledge = KnowledgeAnalysis()
+    @State private var budget = ContextBudget(threshold: 8_000)
     @State private var selectedTab = "Instructions"
     @State private var query = ""
     @State private var showSimulationOptions = false
@@ -20,19 +21,16 @@ struct KnowledgeHubView: View {
     private var theme: CPTheme { CPTheme(scheme: scheme) }
 
     private var editableAgentIDs: [AgentDefinition] {
-        AgentRegistry.definitions.filter { !OrcaIntegration.isOrcaAgentID($0.id) }
+        store.editableCatalogDefinitions
     }
 
-    private var contextMcp: [McpComparedSource] {
-        McpComparison.sources(
+    private func recomputeBudget() {
+        let contextMcp = McpComparison.sources(
             store.mcpIndex.filter { McpComparison.family($0) == context.agentID },
             project: context.projectRoot,
             profile: context.profile
         )
-    }
-
-    private var budget: ContextBudget {
-        ContextBudget.build(knowledge: knowledge, mcp: contextMcp, threshold: budgetThreshold)
+        budget = ContextBudget.build(knowledge: knowledge, mcp: contextMcp, threshold: budgetThreshold)
     }
 
     private func update() {
@@ -42,6 +40,7 @@ struct KnowledgeHubView: View {
         }
         analysis = store.configurationAnalysis(context)
         knowledge = store.knowledgeAnalysis(context, configuration: analysis)
+        recomputeBudget()
     }
 
     var body: some View {
@@ -86,6 +85,7 @@ struct KnowledgeHubView: View {
         .onChange(of: store.activeProjectRoot) { _, _ in update() }
         .onChange(of: context) { _, _ in update() }
         .onChange(of: store.analysisRevision) { _, _ in update() }
+        .onChange(of: budgetThreshold) { _, _ in recomputeBudget() }
         .onChange(of: store.knowledgeInitialTab) { _, next in
             if let next {
                 selectedTab = next
@@ -361,7 +361,7 @@ struct KnowledgeHubView: View {
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
                     } else {
-                        VStack(spacing: 8) {
+                        LazyVStack(spacing: 8) {
                             ForEach(Array(filteredInstructions.enumerated()), id: \.offset) { index, item in
                                 instructionCard(index: index + 1, item: item)
                             }
@@ -505,7 +505,7 @@ struct KnowledgeHubView: View {
 
             // Precedence Sources Rail
             ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
+                LazyVStack(alignment: .leading, spacing: 10) {
                     CPSectionHeader(title: L("Layer Sources"), trailing: "\(analysis.sources.count)")
                     ForEach(analysis.sources) { source in
                         CPCard(padding: 11) {

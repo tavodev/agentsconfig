@@ -235,6 +235,7 @@ extension ConfigStore {
 
     /// The regular entry an Orca-home server is copied from, if indexed.
     func orcaMcpSource(of entry: McpServerEntry) -> McpServerEntry? {
+        if let hit = orcaMcpSourceByID[entry.id] { return hit }
         guard OrcaIntegration.isOrcaAgentID(entry.agentID),
               let source = OrcaIntegration.sourcePath(for: entry.sourcePath) else { return nil }
         return mcpIndex.first {
@@ -246,6 +247,6 @@ extension ConfigStore {
     /// Orca-home servers that mirror `entry` with the same definition.
     func orcaMirrors(of entry: McpServerEntry) -> [McpServerEntry] {
         guard !OrcaIntegration.isOrcaAgentID(entry.agentID) else { return [] }
-        return mcpIndex.filter { isOrcaMirror($0) && orcaMcpSource(of: $0)?.id == entry.id }
+        return orcaMcpMirrorsBySourceID[entry.id] ?? []
     }
 }

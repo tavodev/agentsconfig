@@ -127,14 +127,15 @@ struct McpCheckEnvironment: Equatable {
         return findings.filter { seen.insert($0.id).inserted }.sorted { ($1.severity, $0.id) < ($0.severity, $1.id) }
     }
 
+    private static let variableRegex = try! NSRegularExpression(pattern: #"\$\{(env:|file:)?([^}:]+)(:-[^}]*)?\}"#)
+
     /// `${VAR}`, `${env:VAR}` and `${VAR:-default}`; a default or a
     /// client-provided name never counts as missing. `${file:…}` must exist.
     private static func variableFindings(in strings: [String], environment: McpCheckEnvironment) -> [McpCheckFinding] {
-        guard let regex = try? NSRegularExpression(pattern: #"\$\{(env:|file:)?([^}:]+)(:-[^}]*)?\}"#) else { return [] }
         var out: [McpCheckFinding] = []
-        for text in strings {
+        for text in strings where Linter.containsBytes(text, "${") {
             let ns = text as NSString
-            for match in regex.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+            for match in variableRegex.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
                 let prefix = match.range(at: 1).location == NSNotFound ? "" : ns.substring(with: match.range(at: 1))
                 let name = ns.substring(with: match.range(at: 2))
                 if prefix == "file:" {

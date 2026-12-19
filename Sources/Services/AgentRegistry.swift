@@ -264,17 +264,21 @@ enum AgentRegistry {
 
     /// Expand a definition's sources into concrete tracked files.
     static func resolveFiles(_ def: AgentDefinition) -> [TrackedFile] {
-        let fm = FileManager.default
         var files: [TrackedFile] = []
         for src in def.sources {
             let path = src.expandedPath
-            var isDir: ObjCBool = false
-            let exists = fm.fileExists(atPath: path, isDirectory: &isDir)
+            var st = stat()
+            let exists = stat(path, &st) == 0
+            let isDir = exists && (st.st_mode & S_IFMT) == S_IFDIR
 
             if src.isDirectory {
-                guard exists, isDir.boolValue else { continue }
+                guard isDir else { continue }
+                // Skill trees never cross directory symlinks: canonicalize the
+                // root once so regular children skip per-file `realpath()`.
+                let canonicalRoot: String? = src.role == .skills ? AppPaths.canonicalPath(path) : nil
                 for child in enumerateDirectory(path: path, glob: src.glob, recursive: src.recursive) {
-                    files.append(makeTracked(path: child, src: src, exists: true))
+                    files.append(makeTracked(path: child, src: src, exists: true,
+                                             skillRoot: path, canonicalSkillRoot: canonicalRoot))
                 }
             } else {
                 files.append(makeTracked(path: path, src: src, exists: exists))
@@ -293,22 +297,34 @@ enum AgentRegistry {
         return def.id.contains(OrcaIntegration.idPrefix) ? sorted.map(OrcaIntegration.annotate) : sorted
     }
 
-    private static func makeTracked(path: String, src: ConfigSource, exists: Bool) -> TrackedFile {
-        let path = src.role == .skills ? (AppPaths.canonicalPath(path) ?? path) : path
+    private static func makeTracked(path: String, src: ConfigSource, exists: Bool,
+                                    skillRoot: String? = nil, canonicalSkillRoot: String? = nil) -> TrackedFile {
+        var resolvedPath = path
+        var info = stat()
+        var haveStat = false
+        if src.role == .skills {
+            if let root = skillRoot, let canon = canonicalSkillRoot,
+               path.hasPrefix(root + "/"), lstat(path, &info) == 0,
+               (info.st_mode & S_IFMT) == S_IFREG {
+                resolvedPath = canon + path.dropFirst(root.count)
+                haveStat = true
+            } else {
+                resolvedPath = AppPaths.canonicalPath(path) ?? path
+            }
+        }
         var size: Int64 = 0
         var mtime: Date? = nil
         var realExists = exists
         // lstat: attributesOfItem's no-follow metadata without reading xattrs.
-        var info = stat()
-        if lstat(path, &info) == 0 {
+        if haveStat || lstat(resolvedPath, &info) == 0 {
             size = Int64(info.st_size)
             mtime = Date(timeIntervalSince1970: TimeInterval(info.st_mtimespec.tv_sec)
                          + TimeInterval(info.st_mtimespec.tv_nsec) / 1_000_000_000)
             realExists = true
         }
         return TrackedFile(
-            path: path,
-            format: src.format ?? inferFormat(path: path),
+            path: resolvedPath,
+            format: src.format ?? inferFormat(path: resolvedPath),
             role: src.role,
             volatile: src.volatile,
             excludeFromHistory: src.excludeFromHistory,

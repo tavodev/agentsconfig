@@ -84,6 +84,13 @@ struct HookMapGroup: Identifiable {
 
     static func build(_ sources: [HookMapSource], projectRoot: String?) -> [HookMapEntry] {
         var out: [HookMapEntry] = []
+        var existsCache: [String: Bool] = [:]
+        func pathExists(_ path: String) -> Bool {
+            if let hit = existsCache[path] { return hit }
+            let val = FileManager.default.fileExists(atPath: path)
+            existsCache[path] = val
+            return val
+        }
         for source in sources {
             guard let hooks = source.tree["hooks"] as? [String: Any] else { continue }
             let layer = layer(for: source.path, projectRoot: projectRoot)
@@ -94,7 +101,7 @@ struct HookMapGroup: Identifiable {
                                      agentID: source.agentID, agentName: source.agentName,
                                      sourcePath: source.path, layer: layer, declarationIndex: index,
                                      missingPaths: Linter.referencedPaths(in: command)
-                                        .filter { !FileManager.default.fileExists(atPath: $0) },
+                                        .filter { !pathExists($0) },
                                      orcaAccount: source.orca?.account,
                                      orcaSelected: source.orca?.selected ?? false,
                                      orcaRole: orcaRole(event: event, command: command, source: source)))

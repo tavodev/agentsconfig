@@ -29,7 +29,7 @@ struct WorkspaceAnalysisView: View {
                 Text(L("Configuration for this project")).font(.title2.bold())
                 HStack {
                     Picker(L("Agent"), selection: $context.agentID) {
-                        ForEach(AgentRegistry.definitions, id: \.id) { Text($0.name).tag($0.id) }
+                        ForEach(store.catalogDefinitions, id: \.id) { Text($0.name).tag($0.id) }
                     }
                     Picker(L("Project"), selection: $context.projectRoot) {
                         Text(L("Global")).tag("")

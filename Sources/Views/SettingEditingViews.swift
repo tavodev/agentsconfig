@@ -505,6 +505,8 @@ extension SettingCatalogEntry {
 }
 
 /// "+ field" on an object row: opens the add sheet limited to its documented children.
+/// Callers pre-filter via `AddSettingContext.hasChildren(for:)`, so the full
+/// child list is built only when the user actually opens the sheet.
 struct AddChildSettingButton: View {
     let prefix: [String]
     let catalog: [SettingCatalogEntry]
@@ -512,21 +514,18 @@ struct AddChildSettingButton: View {
     let add: (_ path: [String], _ entry: SettingCatalogEntry, _ value: Any) -> String?
     @State private var showing = false
 
-    private var children: [SettingCatalogEntry] { SettingCatalogEntry.children(of: prefix, in: catalog) }
-
     var body: some View {
-        if !children.isEmpty {
-            Button { showing = true } label: {
-                Image(systemName: "plus.circle").font(.system(size: 13)).foregroundStyle(.secondary)
-            }
-            .buttonStyle(.plain)
-            .pointerStyle(.link)
-            .help(L("Add a documented field to %@", prefix.joined(separator: ".")))
-            .accessibilityLabel(L("Add a documented field to %@", prefix.joined(separator: ".")))
-            .accessibilityIdentifier("add-child:" + prefix.joined(separator: "."))
-            .sheet(isPresented: $showing) {
-                AddSettingSheet(entries: children, isDefined: isDefined, add: add)
-            }
+        Button { showing = true } label: {
+            Image(systemName: "plus.circle").font(.system(size: 13)).foregroundStyle(.secondary)
+        }
+        .buttonStyle(.plain)
+        .pointerStyle(.link)
+        .help(L("Add a documented field to %@", prefix.joined(separator: ".")))
+        .accessibilityLabel(L("Add a documented field to %@", prefix.joined(separator: ".")))
+        .accessibilityIdentifier("add-child:" + prefix.joined(separator: "."))
+        .sheet(isPresented: $showing) {
+            AddSettingSheet(entries: SettingCatalogEntry.children(of: prefix, in: catalog),
+                            isDefined: isDefined, add: add)
         }
     }
 }

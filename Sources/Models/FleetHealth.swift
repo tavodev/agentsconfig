@@ -97,17 +97,39 @@ enum FleetHealthBuilder {
             if projectRoot.isEmpty { return agent.projectRoot == nil }
             return agent.projectRoot == nil || agent.projectRoot == projectRoot
         }
-        let orcaRoot = OrcaIntegration.root
+        let selectedOrcaIDs = store.selectedOrcaAgentIDs
         let readOnlyIDs = SidebarGrouping.inventoryIDs
 
         var items: [TriageItem] = []
         var seenFileIssues = Set<String>()
         var securityCount = 0
         var lintErrorCount = 0
+        // Memoize snippet extraction & Orca source path per file: a single file
+        // with 130+ lint findings used to run Secrets.maskText 130+ times!
+        var snippetByPath: [String: String?] = [:]
+        var orcaSourceByPath: [String: String?] = [:]
 
         // 1. Security & Lint findings across scoped files
         for agent in scopedAgents {
             for file in agent.files where !file.issues.isEmpty {
+                let isOrcaIssue = OrcaIntegration.isOrcaAgentID(agent.id)
+                let provenance = "\(file.projectScopeLabel(projectRoot: agent.projectRoot)) · \(tilde(file.path))"
+                let snippet: String?
+                if let cached = snippetByPath[file.path] {
+                    snippet = cached
+                } else {
+                    let computed = extractSnippet(for: file.path, in: store)
+                    snippetByPath[file.path] = computed
+                    snippet = computed
+                }
+                let sourcePath: String?
+                if let cached = orcaSourceByPath[file.path] {
+                    sourcePath = cached
+                } else {
+                    let computed = isOrcaIssue ? OrcaIntegration.sourcePath(for: file.path) : nil
+                    orcaSourceByPath[file.path] = computed
+                    sourcePath = computed
+                }
                 for (idx, issue) in file.issues.enumerated() {
                     let dedupKey = "\(file.path)|\(issue.ruleID ?? "")|\(issue.message)"
                     guard seenFileIssues.insert(dedupKey).inserted else { continue }
@@ -118,13 +140,10 @@ enum FleetHealthBuilder {
                     }
                     if severity == .error { lintErrorCount += 1 }
                     if issue.ruleID != nil || severity >= .warning { securityCount += 1 }
-                    let isOrcaIssue = OrcaIntegration.isOrcaAgentID(agent.id)
                     let category: TriageCategory = isOrcaIssue && issue.ruleID == nil ? .orca : .security
                     let badge = category == .orca
                         ? "Orca · Sync"
                         : (severity == .error ? "Security · High" : severity == .warning ? "Lint · Warning" : "Lint · Info")
-                    let snippet = extractSnippet(for: file.path, in: store)
-                    let provenance = "\(file.projectScopeLabel(projectRoot: agent.projectRoot)) · \(tilde(file.path))"
                     items.append(TriageItem(
                         id: "lint:\(file.path):\(idx):\(issue.ruleID ?? "core")",
                         category: category,
@@ -135,7 +154,7 @@ enum FleetHealthBuilder {
                         agentName: agent.shortDisplayName,
                         agentID: agent.id,
                         filePath: file.path,
-                        sourcePath: OrcaIntegration.sourcePath(for: file.path),
+                        sourcePath: sourcePath,
                         mcpServerName: nil,
                         ruleID: issue.ruleID,
                         timestamp: file.mtime,
@@ -148,13 +167,18 @@ enum FleetHealthBuilder {
         }
 
         // 2. MCP static health checks across contextual servers
-        let mcpSources = McpComparison.sources(
-            store.mcpIndex,
-            project: projectRoot.isEmpty ? nil : projectRoot,
-            profile: store.mcpProfileFilter
-        ).filter { $0.state != "Outside context" }
+        let expectedFilter = projectRoot.isEmpty ? "__all__" : projectRoot
+        let allMcpSources = store.mcpProjectFilter == expectedFilter
+            ? store.comparedMcpSources
+            : McpComparison.sources(
+                store.mcpIndex,
+                project: projectRoot.isEmpty ? nil : projectRoot,
+                profile: store.mcpProfileFilter
+            )
+        let mcpSources = allMcpSources.filter { $0.state != "Outside context" }
         let mcpByName = Dictionary(grouping: mcpSources.map(\.entry), by: \.name)
         var mcpErrorCount = 0
+        var mcpUnhealthyCount = 0
         var mcpErrorByFamily: [String: Int] = [:]
 
         for (serverName, entries) in mcpByName.sorted(by: { $0.key < $1.key }) {
@@ -163,6 +187,7 @@ enum FleetHealthBuilder {
                 store.mcpChecks(for: entry).filter { $0.severity > .info }.map { (entry, $0) }
             }
             guard !findings.isEmpty else { continue }
+            mcpUnhealthyCount += 1
             let worst = findings.map { $0.1.severity }.max() ?? .warning
             let sev: TriageSeverity = worst == .error ? .error : .warning
             if sev == .error { mcpErrorCount += 1 }
@@ -192,12 +217,7 @@ enum FleetHealthBuilder {
         }
 
         let mcpTotal = mcpByName.count
-        let mcpHealthy = max(0, mcpTotal - mcpByName.keys.filter { name in
-            let entries = (mcpByName[name] ?? []).filter { !store.isOrcaMirror($0) }
-            return entries.contains { entry in
-                store.mcpChecks(for: entry).contains { $0.severity > .info }
-            }
-        }.count)
+        let mcpHealthy = max(0, mcpTotal - mcpUnhealthyCount)
 
         // 3. Cross-agent Drift (Instructions, Skills, MCP)
         let projectDrift = projectRoot.isEmpty ? [] : store.divergences(projectRoot: projectRoot)
@@ -281,8 +301,7 @@ enum FleetHealthBuilder {
         for agent in primaryAgents {
             let familyID = ConfigStore.mcpMatrixFamily(agent.id)
             let isOrca = OrcaIntegration.isOrcaAgentID(agent.id)
-            let isSelectedOrca = isOrca && agent.id.hasPrefix("claude-code")
-                && OrcaIntegration.isSelectedClaudeHome(agent.detectionPath, root: orcaRoot)
+            let isSelectedOrca = isOrca && selectedOrcaIDs.contains(agent.id)
             let isReadOnly = readOnlyIDs.contains(familyID)
 
             // Include matching project-local files for the active project
@@ -340,10 +359,19 @@ enum FleetHealthBuilder {
     }
 
     private static func extractSnippet(for path: String, in store: ConfigStore) -> String? {
-        guard let doc = store.document(for: path) else { return nil }
-        let safe = Secrets.maskText(doc.text, format: store.format(for: path), masking: true)
-        let lines = safe.components(separatedBy: .newlines).prefix(14)
-        let joined = lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        let safe = store.maskedText(for: path, masking: true)
+        guard !safe.isEmpty else { return nil }
+        var lineCount = 0
+        var cut = safe.endIndex
+        var idx = safe.startIndex
+        while idx < safe.endIndex {
+            if safe[idx] == "\n" {
+                lineCount += 1
+                if lineCount == 14 { cut = idx; break }
+            }
+            idx = safe.index(after: idx)
+        }
+        let joined = String(safe[..<cut]).trimmingCharacters(in: .whitespacesAndNewlines)
         return joined.isEmpty ? nil : joined
     }
 

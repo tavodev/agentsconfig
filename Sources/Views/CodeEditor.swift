@@ -198,8 +198,23 @@ final class LineNumberRulerView: NSRulerView {
         let glyphRange = lm.glyphRange(forBoundingRect: visible, in: tc)
         let charRange = lm.characterRange(forGlyphRange: glyphRange, actualGlyphRange: nil)
         let text = tv.string as NSString
-        var lineNumber = text.substring(to: min(charRange.location, text.length))
-            .components(separatedBy: "\n").count
+        // Count leading newlines in O(N) over UTF-16 code units with zero allocations.
+        let prefixLen = min(charRange.location, text.length)
+        var lineNumber = 1
+        var scanPos = 0
+        while scanPos < prefixLen {
+            let chunkEnd = min(prefixLen, scanPos + 4096)
+            let range = NSRange(location: scanPos, length: chunkEnd - scanPos)
+            var searchLoc = range.location
+            let limit = NSMaxRange(range)
+            while searchLoc < limit {
+                let found = text.range(of: "\n", options: .literal, range: NSRange(location: searchLoc, length: limit - searchLoc))
+                if found.location == NSNotFound { break }
+                lineNumber += 1
+                searchLoc = found.location + 1
+            }
+            scanPos = chunkEnd
+        }
 
         let attrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .regular),
@@ -253,9 +268,33 @@ enum Highlighter {
         storage.endEditing()
     }
 
-    private static func paint(_ storage: NSTextStorage, _ pattern: String,
-                              _ color: NSColor, group: Int = 0, options: NSRegularExpression.Options = []) {
-        guard let re = try? NSRegularExpression(pattern: pattern, options: options) else { return }
+    // Precompiled once: compiling 6 NSRegularExpressions per file click / edit
+    // debounce was wasted work on every syntax highlight pass.
+    private static let jsonLineComment = try! NSRegularExpression(pattern: #"//[^\n]*"#)
+    private static let jsonBlockComment = try! NSRegularExpression(pattern: #"/\*.*?\*/"#, options: [.dotMatchesLineSeparators])
+    private static let jsonKey = try! NSRegularExpression(pattern: #""(?:\\.|[^"\\])*"(?=\s*:)"#)
+    private static let jsonString = try! NSRegularExpression(pattern: #""(?:\\.|[^"\\])*"(?!\s*:)"#)
+    private static let jsonNumber = try! NSRegularExpression(pattern: #"(?<![\w"])-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?"#)
+    private static let jsonLiteral = try! NSRegularExpression(pattern: #"\b(?:true|false|null)\b"#)
+
+    private static let tomlComment = try! NSRegularExpression(pattern: #"#[^\n]*"#)
+    private static let tomlSection = try! NSRegularExpression(pattern: #"^\s*\[+[^\]\n]+\]+"#, options: [.anchorsMatchLines])
+    private static let tomlKey = try! NSRegularExpression(pattern: #"^[A-Za-z0-9_.\"-]+(?=\s*=)"#, options: [.anchorsMatchLines])
+    private static let tomlString = try! NSRegularExpression(pattern: #""(?:\\.|[^"\\])*"|'[^'\n]*'|"""#)
+    private static let tomlNumber = try! NSRegularExpression(pattern: #"(?<![\w"-])-?\d+(?:\.\d+)?"#)
+    private static let tomlLiteral = try! NSRegularExpression(pattern: #"\b(?:true|false)\b"#)
+
+    private static let mdHeading = try! NSRegularExpression(pattern: #"^#{1,6}[^\n]*"#, options: [.anchorsMatchLines])
+    private static let mdCode = try! NSRegularExpression(pattern: #"`[^`\n]+`"#)
+    private static let mdBold = try! NSRegularExpression(pattern: #"\*\*[^*\n]+\*\*"#)
+    private static let mdLink = try! NSRegularExpression(pattern: #"\[[^\]\n]+\]\([^\)\n]+\)"#)
+
+    private static let shellComment = try! NSRegularExpression(pattern: #"#[^\n]*"#)
+    private static let shellString = try! NSRegularExpression(pattern: #""(?:\\.|[^"\\])*"|'[^'\n]*'"#)
+    private static let shellVar = try! NSRegularExpression(pattern: #"\$[A-Za-z_{][A-Za-z0-9_}]*"#)
+
+    private static func paint(_ storage: NSTextStorage, _ re: NSRegularExpression,
+                              _ color: NSColor, group: Int = 0) {
         let s = storage.string as NSString
         let range = NSRange(location: 0, length: s.length)
         re.enumerateMatches(in: storage.string, options: [], range: range) { m, _, _ in
@@ -265,33 +304,33 @@ enum Highlighter {
     }
 
     private static func highlightJSON(_ s: NSTextStorage) {
-        paint(s, #"//[^\n]*"# , commentColor)
-        paint(s, #"/\*.*?\*/"#, commentColor, options: [.dotMatchesLineSeparators])
-        paint(s, #""(?:\\.|[^"\\])*"(?=\s*:)"#, keyColor)
-        paint(s, #""(?:\\.|[^"\\])*"(?!\s*:)"#, stringColor)
-        paint(s, #"(?<![\w"])-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?"#, numberColor)
-        paint(s, #"\b(?:true|false|null)\b"#, literalColor)
+        paint(s, jsonLineComment, commentColor)
+        paint(s, jsonBlockComment, commentColor)
+        paint(s, jsonKey, keyColor)
+        paint(s, jsonString, stringColor)
+        paint(s, jsonNumber, numberColor)
+        paint(s, jsonLiteral, literalColor)
     }
 
     private static func highlightTOML(_ s: NSTextStorage) {
-        paint(s, #"#[^\n]*"#, commentColor)
-        paint(s, #"^\s*\[+[^\]\n]+\]+"#, sectionColor, options: [.anchorsMatchLines])
-        paint(s, #"^[A-Za-z0-9_.\"-]+(?=\s*=)"#, keyColor, options: [.anchorsMatchLines])
-        paint(s, #""(?:\\.|[^"\\])*"|'[^'\n]*'|"""#, stringColor)
-        paint(s, #"(?<![\w"-])-?\d+(?:\.\d+)?"#, numberColor)
-        paint(s, #"\b(?:true|false)\b"#, literalColor)
+        paint(s, tomlComment, commentColor)
+        paint(s, tomlSection, sectionColor)
+        paint(s, tomlKey, keyColor)
+        paint(s, tomlString, stringColor)
+        paint(s, tomlNumber, numberColor)
+        paint(s, tomlLiteral, literalColor)
     }
 
     private static func highlightMarkdown(_ s: NSTextStorage) {
-        paint(s, #"^#{1,6}[^\n]*"#, headingColor, options: [.anchorsMatchLines])
-        paint(s, #"`[^`\n]+`"#, stringColor)
-        paint(s, #"\*\*[^*\n]+\*\*"#, keyColor)
-        paint(s, #"\[[^\]\n]+\]\([^\)\n]+\)"#, numberColor)
+        paint(s, mdHeading, headingColor)
+        paint(s, mdCode, stringColor)
+        paint(s, mdBold, keyColor)
+        paint(s, mdLink, numberColor)
     }
 
     private static func highlightShell(_ s: NSTextStorage) {
-        paint(s, #"#[^\n]*"#, commentColor)
-        paint(s, #""(?:\\.|[^"\\])*"|'[^'\n]*'"#, stringColor)
-        paint(s, #"\$[A-Za-z_{][A-Za-z0-9_}]*"#, literalColor)
+        paint(s, shellComment, commentColor)
+        paint(s, shellString, stringColor)
+        paint(s, shellVar, literalColor)
     }
 }

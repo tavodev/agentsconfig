@@ -405,12 +405,7 @@ private struct ControlPlaneSidebar: View {
     }
 
     private var selectedOrcaIDs: Set<String> {
-        let root = OrcaIntegration.root
-        return Set(store.agents.filter {
-            OrcaIntegration.isOrcaAgentID($0.id)
-                && $0.id.hasPrefix("claude-code")
-                && OrcaIntegration.isSelectedClaudeHome($0.detectionPath, root: root)
-        }.map(\.id))
+        store.selectedOrcaAgentIDs
     }
 
     var body: some View {

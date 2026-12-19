@@ -61,10 +61,75 @@ enum TOMLScalarEditor {
         }
     }
 
+    /// Combined scalar + string-list inspection in a single TOMLKit parse and
+    /// single scanner pass, cached by content so repeated UI renders do not
+    /// re-parse the file.
+    struct Inspection: Equatable {
+        let fields: [Field]
+        let stringLists: [ListField]
+    }
+
+    private struct InspectionCacheEntry {
+        let text: String
+        let result: Result<Inspection, Failure>
+    }
+    private static let inspectionCacheLock = NSLock()
+    nonisolated(unsafe) private static var inspectionCache: [InspectionCacheEntry] = []
+
+    static func inspect(_ text: String) throws -> Inspection {
+        inspectionCacheLock.lock()
+        if let hit = inspectionCache.first(where: { $0.text == text }) {
+            inspectionCacheLock.unlock()
+            return try hit.result.get()
+        }
+        inspectionCacheLock.unlock()
+
+        let outcome: Result<Inspection, Failure>
+        do {
+            let table = try parse(text)
+            var scanner = Scanner(bytes: Array(text.utf8))
+            let tokens = try scanner.scan()
+            let counts = Dictionary(grouping: tokens, by: \.path).mapValues(\.count)
+            var fields: [Field] = []
+            var lists: [ListField] = []
+            for token in tokens where counts[token.path] == 1 {
+                guard let native = value(at: token.path, in: table) else { continue }
+                if let val = scalar(native) {
+                    let raw = String(decoding: scanner.bytes[token.range], as: UTF8.self)
+                    if val.kind == .string && containsNULescape(raw) { continue }
+                    fields.append(.init(path: token.path, value: val))
+                } else if scanner.bytes[token.range.lowerBound] == 0x5B,
+                          !hasComment(scanner.bytes[token.range]),
+                          let array = native.array {
+                    var values: [String] = []
+                    var allStrings = true
+                    for index in 0..<array.count {
+                        guard let item = array[index].string else { allStrings = false; break }
+                        values.append(item)
+                    }
+                    if allStrings {
+                        lists.append(ListField(path: token.path, values: values))
+                    }
+                }
+            }
+            outcome = .success(Inspection(fields: fields, stringLists: lists))
+        } catch let failure as Failure {
+            outcome = .failure(failure)
+        } catch {
+            outcome = .failure(.invalidDocument)
+        }
+
+        inspectionCacheLock.lock()
+        if inspectionCache.count >= 8 { inspectionCache.removeFirst() }
+        inspectionCache.append(.init(text: text, result: outcome))
+        inspectionCacheLock.unlock()
+        return try outcome.get()
+    }
+
     /// Arrays, inline tables, dates/times and non-finite numbers remain in Source.
     /// Array-of-table members have no key-only path and are omitted too.
     static func fields(in text: String) throws -> [Field] {
-        try index(text).fields.map(\.field)
+        try inspect(text).fields
     }
 
     static func replacing(in text: String, path: [String], with replacement: Scalar) throws -> String {
@@ -131,21 +196,7 @@ enum TOMLScalarEditor {
     /// String arrays that can be rewritten in place. Arrays with comments
     /// inside them stay in Source, since rewriting would drop the comments.
     static func stringLists(in text: String) throws -> [ListField] {
-        let table = try parse(text)
-        var scanner = Scanner(bytes: Array(text.utf8))
-        let tokens = try scanner.scan()
-        let counts = Dictionary(grouping: tokens, by: \.path).mapValues(\.count)
-        return tokens.compactMap { token in
-            guard counts[token.path] == 1, scanner.bytes[token.range.lowerBound] == 0x5B,
-                  !hasComment(scanner.bytes[token.range]),
-                  let array = value(at: token.path, in: table)?.array else { return nil }
-            var values: [String] = []
-            for index in 0..<array.count {
-                guard let item = array[index].string else { return nil }
-                values.append(item)
-            }
-            return ListField(path: token.path, values: values)
-        }
+        try inspect(text).stringLists
     }
 
     /// Replaces a string array, keeping its single- or multi-line layout.

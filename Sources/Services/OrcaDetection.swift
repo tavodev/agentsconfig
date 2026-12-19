@@ -90,13 +90,15 @@ extension OrcaIntegration {
 
     // MARK: - Orca-managed hook commands
 
+    private static let encodedCommandRegex = try! NSRegularExpression(pattern: #"\s-EncodedCommand\s+(\S+)"#, options: .caseInsensitive)
+
     /// Orca's `createManagedCommandMatcher("codex-hook.sh")`, the Codex
     /// counterpart of `isManagedHookCommand` (Claude).
     static func isManagedCodexHookCommand(_ command: String?) -> Bool {
         guard let command, !command.isEmpty else { return false }
         var search = command
-        if let regex = try? NSRegularExpression(pattern: #"\s-EncodedCommand\s+(\S+)"#, options: .caseInsensitive),
-           let match = regex.firstMatch(in: command, range: NSRange(command.startIndex..., in: command)),
+        if command.utf8.contains(UInt8(ascii: "-")),
+           let match = encodedCommandRegex.firstMatch(in: command, range: NSRange(command.startIndex..., in: command)),
            let range = Range(match.range(at: 1), in: command),
            let data = Data(base64Encoded: String(command[range])),
            let decoded = String(data: data, encoding: .utf16LittleEndian) {

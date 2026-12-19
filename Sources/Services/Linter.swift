@@ -538,31 +538,55 @@ enum Linter {
     private static func literalSecretIssues(_ dict: [String: Any]) -> [FileIssue] {
         var issues: [FileIssue] = []
         var seen = Set<String>()
+        var secretKeyMemo: [String: Bool] = [:]
+        var stack: [String] = []
+        func isKeySecret(_ key: String) -> Bool {
+            if let hit = secretKeyMemo[key] { return hit }
+            let val = !literalSecretExemptKeys.contains(key) && Secrets.isSecretKey(key)
+            secretKeyMemo[key] = val
+            return val
+        }
+        func currentPath() -> String {
+            var out = ""
+            for seg in stack {
+                if seg.hasPrefix("[") { out += seg }
+                else { out = out.isEmpty ? seg : out + "." + seg }
+            }
+            return out
+        }
         func isReference(_ value: String) -> Bool {
             if value.isEmpty { return true }
             let range = NSRange(value.startIndex..., in: value)
             return secretReferenceExpressions.contains { $0.firstMatch(in: value, range: range) != nil }
         }
-        func flag(_ value: String, path: String) {
-            guard !isReference(value), !seen.contains(path) else { return }
-            seen.insert(path)
+        func flag(_ value: String) {
+            guard !isReference(value) else { return }
+            let path = currentPath()
+            guard seen.insert(path).inserted else { return }
             issues.append(.init(severity: .warning, message: L("«%@» holds a literal secret value instead of a reference. Move it to an environment variable (e.g. «${VAR}») and keep only that reference here.", path), ruleID: LintRule.literalSecret.rawValue))
         }
-        func walk(_ value: Any, path: String) {
+        func walk(_ value: Any) {
             if let d = value as? [String: Any] {
                 for (key, child) in d {
-                    let childPath = path.isEmpty ? key : "\(path).\(key)"
-                    if !literalSecretExemptKeys.contains(key), Secrets.isSecretKey(key) {
-                        if let s = child as? String { flag(s, path: childPath) }
-                        else if let arr = child as? [String] { for s in arr { flag(s, path: childPath) } }
+                    stack.append(key)
+                    if isKeySecret(key) {
+                        if let s = child as? String { flag(s) }
+                        else if let arr = child as? [String] { for s in arr { flag(s) } }
                     }
-                    walk(child, path: childPath)
+                    walk(child)
+                    stack.removeLast()
                 }
             } else if let a = value as? [Any] {
-                for (i, child) in a.enumerated() { walk(child, path: "\(path)[\(i)]") }
+                for (i, child) in a.enumerated() {
+                    if child is [String: Any] || child is [Any] {
+                        stack.append("[\(i)]")
+                        walk(child)
+                        stack.removeLast()
+                    }
+                }
             }
         }
-        walk(dict, path: "")
+        walk(dict)
         return issues
     }
 }

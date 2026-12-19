@@ -93,6 +93,8 @@ final class FileWatcher: @unchecked Sendable {
         queue.async { self.debounce = max(0.01, interval) }
     }
 
+    private var lastPublishedCount: Int?
+
     func watch(_ paths: [String]) {
         queue.async {
             var seen = Set<String>()
@@ -120,7 +122,7 @@ final class FileWatcher: @unchecked Sendable {
             }
             for path in self.wantedOrder where self.sources[path] == nil {
                 guard self.sources.count < self.maxSources else { break }
-                self.attach(path, notify: false)
+                self.attach(path, notify: false, publish: false)
             }
             self.publishCount()
         }
@@ -131,13 +133,16 @@ final class FileWatcher: @unchecked Sendable {
     }
 
     private func publishCount() {
-        onAttachedCount?(sources.count)
+        let count = sources.count
+        guard count != lastPublishedCount else { return }
+        lastPublishedCount = count
+        onAttachedCount?(count)
     }
 
     /// `notify` emits a change event after a successful attach — used by the
     /// retry path, where the file just appeared/reappeared and its content
     /// may differ from what we last saw.
-    private func attach(_ path: String, notify: Bool) {
+    private func attach(_ path: String, notify: Bool, publish: Bool = true) {
         guard wanted.contains(path), sources[path] == nil, sources.count < maxSources else { return }
         let fd = open(path, O_EVTONLY)
         guard fd >= 0 else {
@@ -161,7 +166,7 @@ final class FileWatcher: @unchecked Sendable {
         src.setCancelHandler { close(fd) }
         src.resume()
         sources[path] = src
-        publishCount()
+        if publish { publishCount() }
         if notify { schedule(path) }
     }
 

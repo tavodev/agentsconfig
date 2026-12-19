@@ -5,28 +5,32 @@ import SwiftUI
 struct TOMLScalarEditingView: View {
     let path: String
     let text: String
+    var precomputed: TOMLScalarEditor.Inspection? = nil
+    var keyLookup: DocsCatalog.KeyLookup? = nil
     @Environment(ConfigStore.self) private var store
 
     var body: some View {
+        let lookup = keyLookup ?? DocsCatalog.keyLookup(for: path)
+        let inspection = precomputed ?? (try? TOMLScalarEditor.inspect(text))
         Card {
             VStack(alignment: .leading, spacing: 12) {
                 Text(L("Edit TOML values")).font(.headline)
                 Text(L("Edit existing text, boolean, numeric and text-list values here, or add documented settings with Add setting. Comments and surrounding formatting are preserved. Use Source for dates, tables and lists with comments."))
                     .font(.callout).foregroundStyle(.secondary)
-                if let fields = try? TOMLScalarEditor.fields(in: text) {
-                    if fields.isEmpty {
+                if let inspection {
+                    if inspection.fields.isEmpty {
                         Text(L("No supported scalar values. Use Source to edit this document."))
                             .font(.callout).foregroundStyle(.secondary)
                     }
-                    ForEach(Array(fields.prefix(200))) { field in
-                        TOMLScalarValueRow(path: path, sourceText: text, field: field)
-                    }
-                    if let lists = try? TOMLScalarEditor.stringLists(in: text) {
-                        ForEach(Array(lists.prefix(100))) { list in
-                            TOMLListRow(path: path, sourceText: text, field: list)
+                    LazyVStack(alignment: .leading, spacing: 12) {
+                        ForEach(Array(inspection.fields.prefix(200))) { field in
+                            TOMLScalarValueRow(path: path, sourceText: text, field: field, keyLookup: lookup)
+                        }
+                        ForEach(Array(inspection.stringLists.prefix(100))) { list in
+                            TOMLListRow(path: path, sourceText: text, field: list, keyLookup: lookup)
                         }
                     }
-                    if fields.count > 200 {
+                    if inspection.fields.count > 200 {
                         Text(L("Showing the first 200 values. Use Source for the remaining values."))
                             .font(.callout).foregroundStyle(.secondary)
                     }
@@ -43,34 +47,38 @@ private struct TOMLScalarValueRow: View {
     let path: String
     let sourceText: String
     let field: TOMLScalarEditor.Field
+    let keyLookup: DocsCatalog.KeyLookup
+    let controlID: String
     @Environment(ConfigStore.self) private var store
     @Environment(\.layerNotes) private var layerNotes
     @AppStorage("maskSecrets", store: AppSettings.defaults) private var maskSecrets = true
     @State private var draft: String
     @State private var error: String?
 
-    init(path: String, sourceText: String, field: TOMLScalarEditor.Field) {
+    init(path: String, sourceText: String, field: TOMLScalarEditor.Field, keyLookup: DocsCatalog.KeyLookup) {
         self.path = path
         self.sourceText = sourceText
         self.field = field
+        self.keyLookup = keyLookup
+        self.controlID = SnapshotStore.sha256(field.label)
         _draft = State(initialValue: field.value.text)
     }
 
     private var isSecret: Bool {
-        Secrets.isSensitive(field.value.text, path: field.path.joined(separator: "."))
-            || Secrets.isSensitive(draft, path: field.path.joined(separator: "."))
+        let dotted = field.path.joined(separator: ".")
+        return Secrets.isSensitive(field.value.text, path: dotted)
+            || (draft != field.value.text && Secrets.isSensitive(draft, path: dotted))
     }
     private var displayLabel: String { Secrets.displayText(field.label, masking: maskSecrets) }
-    private var controlID: String { SnapshotStore.sha256(field.label) }
     private var blocked: Bool {
         store.isReadOnly(path) || store.savingPaths.contains(path) || store.loadingPaths.contains(path)
     }
-    private var doc: DocsCatalog.KeyDoc? { DocsCatalog.keyDoc(filePath: path, keyPath: field.path) }
     private var kindLabel: String {
         field.value.kind == .bool ? "boolean" : field.value.kind.rawValue
     }
 
     var body: some View {
+        let doc = keyLookup.doc(for: field.path)
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text(displayLabel).font(.callout.monospaced()).textSelection(.enabled)
@@ -90,14 +98,14 @@ private struct TOMLScalarValueRow: View {
                     .font(.callout).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if let note = layerNotes[field.path.joined(separator: ".")] {
+            if !layerNotes.isEmpty, let note = layerNotes[field.path.joined(separator: ".")] {
                 LayerNoteView(note: note)
             }
             HStack {
-                valueControl
+                valueControl(doc: doc)
                     .accessibilityLabel(displayLabel)
                     .accessibilityIdentifier("toml-value:" + controlID)
-                Button(L("Apply")) { apply() }
+                Button(L("Apply")) { apply(doc: doc) }
                     .disabled(draft == field.value.text || blocked)
                     .accessibilityLabel(L("Apply value for %@", displayLabel))
                     .accessibilityIdentifier("toml-apply:" + controlID)
@@ -112,7 +120,7 @@ private struct TOMLScalarValueRow: View {
         .onChange(of: field.value.kind) { _, _ in draft = field.value.text; error = nil }
     }
 
-    @ViewBuilder private var valueControl: some View {
+    @ViewBuilder private func valueControl(doc: DocsCatalog.KeyDoc?) -> some View {
         if maskSecrets && isSecret {
             SecureField(displayLabel, text: $draft).textFieldStyle(.roundedBorder)
         } else if field.value.kind == .bool {
@@ -140,7 +148,7 @@ private struct TOMLScalarValueRow: View {
         } catch { self.error = L(error.localizedDescription) }
     }
 
-    private func apply() {
+    private func apply(doc: DocsCatalog.KeyDoc?) {
         guard !blocked else { return }
         guard store.text(for: path) == sourceText else {
             error = L("The document changed. Review the current value before applying.")
@@ -167,16 +175,17 @@ private struct TOMLListRow: View {
     let path: String
     let sourceText: String
     let field: TOMLScalarEditor.ListField
+    let keyLookup: DocsCatalog.KeyLookup
     @Environment(ConfigStore.self) private var store
     @Environment(\.layerNotes) private var layerNotes
     @State private var error: String?
 
-    private var doc: DocsCatalog.KeyDoc? { DocsCatalog.keyDoc(filePath: path, keyPath: field.path) }
     private var blocked: Bool {
         store.isReadOnly(path) || store.savingPaths.contains(path) || store.loadingPaths.contains(path)
     }
 
     var body: some View {
+        let doc = keyLookup.doc(for: field.path)
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text(field.label).font(.callout.monospaced()).textSelection(.enabled)
@@ -193,7 +202,7 @@ private struct TOMLListRow: View {
                     .font(.callout).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if let note = layerNotes[field.path.joined(separator: ".")] {
+            if !layerNotes.isEmpty, let note = layerNotes[field.path.joined(separator: ".")] {
                 LayerNoteView(note: note)
             }
             StringListField(label: field.label, values: field.values, doc: doc, editable: !blocked) { values in

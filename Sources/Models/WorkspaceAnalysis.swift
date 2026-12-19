@@ -1,6 +1,6 @@
 import Foundation
 
-struct AnalysisContext: Equatable {
+struct AnalysisContext: Hashable {
     var agentID = "codex"
     var projectRoot = ""
     var workingDirectory = ""

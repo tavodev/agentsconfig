@@ -60,7 +60,7 @@ struct AppSettingsView: View {
             Section(L("Configuration folders")) {
                 Text(L("Choose inspection roots when a client uses a custom configuration folder. Terminal environment overrides are not inferred."))
                     .font(.callout).foregroundStyle(.secondary)
-                ForEach(AgentRegistry.definitions.filter { AgentCatalog.defaultRoots[$0.id] != nil }, id: \.id) { agent in
+                ForEach(store.catalogDefinitions.filter { AgentCatalog.defaultRoots[$0.id] != nil }, id: \.id) { agent in
                     VStack(alignment: .leading) {
                         Text(agent.name).font(.headline)
                         Text(AgentCatalog.root(for: agent.id)).font(.caption.monospaced()).textSelection(.enabled)

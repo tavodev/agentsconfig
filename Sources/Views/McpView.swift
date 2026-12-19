@@ -32,57 +32,53 @@ struct McpMatrixView: View {
 
     private var theme: CPTheme { CPTheme(scheme: scheme) }
 
-    private var allNames: [String] {
-        Array(Set(store.contextualMcpIndex.map(\.name))).sorted()
+    private func computeFilteredAndCounts() -> (names: [String], counts: [FilterMode: Int]) {
+        let summary = store.mcpMatrixSummary
+        let sortedNames = Array(summary.contextualByName.keys).sorted()
+        var counts: [FilterMode: Int] = [.all: sortedNames.count, .issues: 0, .diverging: 0, .orca: 0]
+        var matched: [String] = []
+        matched.reserveCapacity(sortedNames.count)
+        for name in sortedNames {
+            let entries = summary.contextualByName[name] ?? []
+            let nonMirror = entries.filter { !store.isOrcaMirror($0) }
+            let hasIssue = nonMirror.contains { entry in
+                store.mcpChecks(for: entry).contains { $0.severity > .info }
+            }
+            let isDiverging = summary.diverging.contains(name)
+            let hasOrca = entries.count > nonMirror.count || entries.contains { OrcaIntegration.isOrcaAgentID($0.agentID) }
+            if hasIssue { counts[.issues, default: 0] += 1 }
+            if isDiverging { counts[.diverging, default: 0] += 1 }
+            if hasOrca { counts[.orca, default: 0] += 1 }
+            if !query.isEmpty && !name.localizedCaseInsensitiveContains(query) { continue }
+            let passesMode: Bool = switch filterMode {
+            case .all: true
+            case .issues: hasIssue
+            case .diverging: isDiverging
+            case .orca: hasOrca
+            }
+            if passesMode { matched.append(name) }
+        }
+        return (matched, counts)
     }
 
     private var names: [String] {
-        let summary = store.mcpMatrixSummary
-        return allNames.filter { name in
-            if !query.isEmpty && !name.localizedCaseInsensitiveContains(query) { return false }
-            let entries = summary.contextualByName[name] ?? []
-            let nonMirror = entries.filter { !store.isOrcaMirror($0) }
-            switch filterMode {
-            case .all: return true
-            case .issues:
-                return nonMirror.contains { entry in
-                    store.mcpChecks(for: entry).contains { $0.severity > .info }
-                }
-            case .diverging:
-                return summary.diverging.contains(name)
-            case .orca:
-                return entries.count > nonMirror.count || entries.contains { OrcaIntegration.isOrcaAgentID($0.agentID) }
-            }
-        }
+        computeFilteredAndCounts().names
     }
 
     private var agents: [Agent] { mcpMatrixAgents(store.agents) }
 
     private var dockedInspector: Bool { workspaceWidth >= 1020 }
 
-    private func count(for mode: FilterMode) -> Int {
-        let summary = store.mcpMatrixSummary
-        return allNames.filter { name in
-            let entries = summary.contextualByName[name] ?? []
-            let nonMirror = entries.filter { !store.isOrcaMirror($0) }
-            switch mode {
-            case .all: return true
-            case .issues:
-                return nonMirror.contains { store.mcpChecks(for: $0).contains { $0.severity > .info } }
-            case .diverging:
-                return summary.diverging.contains(name)
-            case .orca:
-                return entries.count > nonMirror.count || entries.contains { OrcaIntegration.isOrcaAgentID($0.agentID) }
-            }
-        }.count
-    }
-
     var body: some View {
         @Bindable var store = store
+        let computed = computeFilteredAndCounts()
+        let visibleNames = computed.names
+        let modeCounts = computed.counts
+        let matrixAgents = agents
         HStack(spacing: 0) {
             // Left: Server × Agent Matrix
             GeometryReader { geometry in
-                let columnWidth = max(56, min(92, (geometry.size.width - 230) / CGFloat(max(1, agents.count))))
+                let columnWidth = max(56, min(92, (geometry.size.width - 230) / CGFloat(max(1, matrixAgents.count))))
                 VStack(spacing: 0) {
                     // Header
                     VStack(alignment: .leading, spacing: 10) {
@@ -116,7 +112,7 @@ struct McpMatrixView: View {
                         // Filter pills + search + optional Codex profile
                         HStack(spacing: 6) {
                             ForEach(FilterMode.allCases, id: \.self) { mode in
-                                CPFilterPill(title: L(mode.rawValue), count: count(for: mode), selected: filterMode == mode) {
+                                CPFilterPill(title: L(mode.rawValue), count: modeCounts[mode] ?? 0, selected: filterMode == mode) {
                                     filterMode = mode
                                 }
                             }
@@ -144,7 +140,7 @@ struct McpMatrixView: View {
                             systemImage: "server.rack",
                             description: Text(L("No agent declares MCP servers in its config."))
                         )
-                    } else if names.isEmpty {
+                    } else if visibleNames.isEmpty {
                         ContentUnavailableView.search(text: query)
                     } else {
                         // Matrix Card
@@ -154,7 +150,7 @@ struct McpMatrixView: View {
                                     .font(.system(size: 11.5, weight: .semibold))
                                     .foregroundStyle(theme.inkSecondary)
                                     .frame(maxWidth: .infinity, alignment: .leading)
-                                ForEach(agents) { agent in
+                                ForEach(matrixAgents) { agent in
                                     VStack(spacing: 3) {
                                         AgentProductIcon(agent: agent, size: 18)
                                         Text(agent.shortDisplayName)
@@ -175,16 +171,16 @@ struct McpMatrixView: View {
 
                             ScrollView {
                                 LazyVStack(spacing: 0) {
-                                    ForEach(Array(names.enumerated()), id: \.element) { idx, name in
+                                    ForEach(Array(visibleNames.enumerated()), id: \.element) { idx, name in
                                         let isSelected = store.selectedMcpName == name
-                                        McpMatrixRow(name: name, agents: agents, columnWidth: columnWidth, selected: isSelected)
+                                        McpMatrixRow(name: name, agents: matrixAgents, columnWidth: columnWidth, selected: isSelected)
                                             .accessibilityIdentifier("mcp-row:" + name)
                                             .contentShape(Rectangle())
                                             .onTapGesture {
                                                 store.selectedMcpName = name
                                                 if !dockedInspector { showInspectorSheet = true }
                                             }
-                                        if idx < names.count - 1 {
+                                        if idx < visibleNames.count - 1 {
                                             Divider().overlay(theme.subtleBorder)
                                         }
                                     }

@@ -21,15 +21,43 @@ import TOMLKit
     /// Bound actual reads too, including a file that grows after stat.
     nonisolated static func readText(at path: String, limit: Int = maximumFileBytes) throws -> String {
         let limitError: InputError = limit > maximumFileBytes ? .backgroundTooLarge : .tooLarge
-        let handle = try FileHandle(forReadingFrom: URL(fileURLWithPath: path))
-        defer { try? handle.close() }
+        let fd = open(path, O_RDONLY | O_CLOEXEC)
+        guard fd >= 0 else {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+        }
+        defer { close(fd) }
         // fstat on the open descriptor: the size of what is actually read
         // (a symlink's target, not the link), without an xattr lookup.
         var info = stat()
-        if fstat(handle.fileDescriptor, &info) == 0, Int(info.st_size) > limit { throw limitError }
-        let data = try handle.read(upToCount: limit + 1) ?? Data()
-        guard data.count <= limit else { throw limitError }
-        guard let text = String(data: data, encoding: .utf8) else { throw InputError.unreadable }
+        guard fstat(fd, &info) == 0 else {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+        }
+        if (info.st_mode & S_IFMT) == S_IFDIR { throw InputError.unreadable }
+        let isRegular = (info.st_mode & S_IFMT) == S_IFREG
+        if isRegular {
+            if info.st_size > Int64(limit) { throw limitError }
+            if info.st_size == 0 { return "" }
+        }
+        let maxRead = limit + 1
+        var bytes: [UInt8] = []
+        let initialCap = isRegular ? min(Int(info.st_size), limit) + 1 : 4096
+        bytes.reserveCapacity(initialCap)
+        var chunk = [UInt8](repeating: 0, count: min(max(initialCap, 4096), 65_536))
+        while bytes.count < maxRead {
+            let remaining = maxRead - bytes.count
+            let toRead = min(chunk.count, remaining)
+            let n = chunk.withUnsafeMutableBytes { buf in
+                Darwin.read(fd, buf.baseAddress!, toRead)
+            }
+            if n < 0 {
+                if errno == EINTR { continue }
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+            }
+            if n == 0 { break }
+            bytes.append(contentsOf: chunk[0..<n])
+        }
+        guard bytes.count <= limit else { throw limitError }
+        guard let text = String(validating: bytes, as: UTF8.self) else { throw InputError.unreadable }
         return text
     }
 
@@ -64,12 +92,20 @@ import TOMLKit
     }
 
     private nonisolated static func parseJSON(_ text: String) -> (Any?, String?) {
-        guard let data = text.data(using: .utf8) else { return (nil, "No se pudo leer como UTF-8") }
-        do {
-            let obj = try JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
-            return (obj, nil)
-        } catch {
-            return (nil, friendlyJSONError(error, in: text))
+        var copy = text
+        return copy.withUTF8 { buffer -> (Any?, String?) in
+            let data: Data
+            if let base = buffer.baseAddress, buffer.count > 0 {
+                data = Data(bytesNoCopy: UnsafeMutableRawPointer(mutating: base), count: buffer.count, deallocator: .none)
+            } else {
+                data = Data()
+            }
+            do {
+                let obj = try JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
+                return (obj, nil)
+            } catch {
+                return (nil, friendlyJSONError(error, in: text))
+            }
         }
     }
 
@@ -85,16 +121,17 @@ import TOMLKit
         }
     }
 
+    private nonisolated static let jsonErrorCharRegex = try! NSRegularExpression(pattern: "around character (\\d+)")
+
     /// Extract the byte offset from JSONSerialization errors for friendlier messages.
     private nonisolated static func friendlyJSONError(_ error: Error, in text: String) -> String {
         let msg = error.localizedDescription
         // "The data couldn't be read... around line X" isn't provided; derive via debugDescription char index.
         let dbg = (error as NSError).debugDescription
-        if let range = dbg.range(of: "around character (\\d+)", options: .regularExpression),
-           let digits = dbg[range].range(of: "\\d+", options: .regularExpression),
-           let idx = Int(String(dbg[digits])) {
-            let prefix = String(decoding: text.utf8.prefix(idx), as: UTF8.self)
-            let line = prefix.split(separator: "\n", omittingEmptySubsequences: false).count
+        let ns = dbg as NSString
+        if let match = jsonErrorCharRegex.firstMatch(in: dbg, range: NSRange(location: 0, length: ns.length)),
+           let idx = Int(ns.substring(with: match.range(at: 1))) {
+            let line = text.utf8.prefix(idx).reduce(1) { $0 + ($1 == 0x0A ? 1 : 0) }
             return String(format: "Invalid JSON — error near line %d: %@", line, msg)
         }
         return String(format: "Invalid JSON: %@", msg)
@@ -102,66 +139,83 @@ import TOMLKit
 
     /// Remove // and /* */ comments without touching string literals.
     nonisolated static func stripJSONComments(_ text: String) -> String {
-        var out = String()
-        out.reserveCapacity(text.count)
-        var i = text.startIndex
-        var inString = false
-        var inLine = false
-        var inBlock = false
-        var prev: Character = "\0"
-
-        while i < text.endIndex {
-            let c = text[i]
-            let next = text.index(after: i) < text.endIndex ? text[text.index(after: i)] : "\0"
-
-            if inLine {
-                if c == "\n" { inLine = false; out.append(c) }
-            } else if inBlock {
-                if c == "*" && next == "/" { inBlock = false; i = text.index(after: i) }
-            } else if inString {
-                out.append(c)
-                if c == "\\" && next != "\0" {
-                    i = text.index(after: i)
-                    out.append(text[i])
-                } else if c == "\"" {
-                    inString = false
-                }
-            } else {
-                if c == "\"" { inString = true; out.append(c) }
-                else if c == "/" && next == "/" { inLine = true }
-                else if c == "/" && next == "*" { inBlock = true; i = text.index(after: i) }
-                else { out.append(c) }
-            }
-            prev = c
-            i = text.index(after: i)
+        var copy = text
+        let hasSlash = copy.withUTF8 { buf in
+            buf.baseAddress.map { memchr($0, Int32(UInt8(ascii: "/")), buf.count) != nil } ?? false
         }
-        _ = prev
-        return out
+        guard hasSlash else { return text }
+        return copy.withUTF8 { bytes in
+            var out: [UInt8] = []
+            out.reserveCapacity(bytes.count)
+            var i = 0
+            let count = bytes.count
+            var inString = false
+            var inLine = false
+            var inBlock = false
+            while i < count {
+                let c = bytes[i]
+                let next: UInt8 = i + 1 < count ? bytes[i + 1] : 0
+                if inLine {
+                    if c == 0x0A { inLine = false; out.append(c) }
+                } else if inBlock {
+                    if c == 0x2A && next == 0x2F { inBlock = false; i += 1 }
+                } else if inString {
+                    out.append(c)
+                    if c == 0x5C && i + 1 < count {
+                        i += 1
+                        out.append(bytes[i])
+                    } else if c == 0x22 {
+                        inString = false
+                    }
+                } else {
+                    if c == 0x22 { inString = true; out.append(c) }
+                    else if c == 0x2F && next == 0x2F { inLine = true }
+                    else if c == 0x2F && next == 0x2A { inBlock = true; i += 1 }
+                    else { out.append(c) }
+                }
+                i += 1
+            }
+            return String(decoding: out, as: UTF8.self)
+        }
     }
 
-    /// Serialize a tree back to pretty JSON (used by structured editors).
+    /// Remove trailing commas before `}` or `]` outside string literals.
     private nonisolated static func stripJSONTrailingCommas(_ text: String) -> String {
-        var result = ""
-        var quoted = false
-        var escaped = false
-        var index = text.startIndex
-        while index < text.endIndex {
-            let character = text[index]
-            if quoted {
-                result.append(character)
-                if escaped { escaped = false }
-                else if character == "\\" { escaped = true }
-                else if character == "\"" { quoted = false }
-            } else if character == "\"" {
-                quoted = true; result.append(character)
-            } else if character == "," {
-                var next = text.index(after: index)
-                while next < text.endIndex, text[next].isWhitespace { next = text.index(after: next) }
-                if next == text.endIndex || (text[next] != "}" && text[next] != "]") { result.append(character) }
-            } else { result.append(character) }
-            index = text.index(after: index)
+        var copy = text
+        let hasComma = copy.withUTF8 { buf in
+            buf.baseAddress.map { memchr($0, Int32(UInt8(ascii: ",")), buf.count) != nil } ?? false
         }
-        return result
+        guard hasComma else { return text }
+        return copy.withUTF8 { bytes in
+            var out: [UInt8] = []
+            out.reserveCapacity(bytes.count)
+            var quoted = false
+            var escaped = false
+            var i = 0
+            let count = bytes.count
+            while i < count {
+                let c = bytes[i]
+                if quoted {
+                    out.append(c)
+                    if escaped { escaped = false }
+                    else if c == 0x5C { escaped = true }
+                    else if c == 0x22 { quoted = false }
+                } else if c == 0x22 {
+                    quoted = true; out.append(c)
+                } else if c == 0x2C {
+                    var next = i + 1
+                    while next < count {
+                        let b = bytes[next]
+                        if b == 0x20 || b == 0x09 || b == 0x0A || b == 0x0D { next += 1 } else { break }
+                    }
+                    if next == count || (bytes[next] != 0x7D && bytes[next] != 0x5D) { out.append(c) }
+                } else {
+                    out.append(c)
+                }
+                i += 1
+            }
+            return String(decoding: out, as: UTF8.self)
+        }
     }
 
     static func serializeJSON(_ obj: Any) -> String? {

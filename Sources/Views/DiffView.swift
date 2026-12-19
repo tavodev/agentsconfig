@@ -108,7 +108,7 @@ struct CompareView: View {
     let otherLabel: String
     let format: ConfigFormat
 
-    private var changes: [SemanticChange] {
+    private func computeChanges() -> [SemanticChange] {
         let o = Parsers.parse(baseText, format: format)
         let n = Parsers.parse(otherText, format: format)
         return DiffEngine.diff(oldText: baseText, newText: otherText,
@@ -116,6 +116,7 @@ struct CompareView: View {
     }
 
     var body: some View {
+        let changes = computeChanges()
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Label(baseLabel, systemImage: "clock.arrow.circlepath")

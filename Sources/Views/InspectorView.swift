@@ -8,11 +8,7 @@ struct FileInspectorView: View {
     @Environment(ConfigStore.self) private var store
 
     private var file: TrackedFile? {
-        guard let path else { return nil }
-        for agent in store.agents {
-            if let f = agent.files.first(where: { $0.path == path }) { return f }
-        }
-        return nil
+        path.flatMap { store.trackedFile(for: $0) }
     }
 
     var body: some View {
@@ -168,10 +164,7 @@ private struct OrcaSyncSection: View {
     @State private var status: OrcaIntegration.SyncStatus?
 
     private var sourceFile: TrackedFile? {
-        for agent in store.agents {
-            if let f = agent.files.first(where: { $0.path == sourcePath }) { return f }
-        }
-        return nil
+        store.trackedFile(for: sourcePath)
     }
 
     private struct Key: Equatable { var path: String; var copy: Date?; var source: Date?; var exists: Bool? }

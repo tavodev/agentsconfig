@@ -254,9 +254,11 @@ extension OrcaIntegration {
         return normalized.split(separator: "\n", omittingEmptySubsequences: false).contains { ($0 + " ").contains(native) }
     }
 
+    private static let powerShellEncodedCommandRegex = try! NSRegularExpression(pattern: #"\s-EncodedCommand\s+(\S+)"#, options: .caseInsensitive)
+
     private static func decodedPowerShellCommand(_ command: String) -> String? {
-        guard let regex = try? NSRegularExpression(pattern: #"\s-EncodedCommand\s+(\S+)"#, options: .caseInsensitive),
-              let match = regex.firstMatch(in: command, range: NSRange(command.startIndex..., in: command)),
+        guard command.utf8.contains(UInt8(ascii: "-")),
+              let match = powerShellEncodedCommandRegex.firstMatch(in: command, range: NSRange(command.startIndex..., in: command)),
               let range = Range(match.range(at: 1), in: command),
               let data = Data(base64Encoded: String(command[range])) else { return nil }
         return String(data: data, encoding: .utf16LittleEndian)

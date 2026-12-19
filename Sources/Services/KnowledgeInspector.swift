@@ -1,8 +1,19 @@
 import Foundation
 
 @MainActor enum KnowledgeInspector {
+    private static let skillNameRegex = try! NSRegularExpression(pattern: "^[a-z0-9]+(?:-[a-z0-9]+)*$")
+    private static let importsRegex = try! NSRegularExpression(pattern: #"(?m)(?:^|\s)@([^\s`<>()]+)"#)
+    private static let resourceRefsRegex = try! NSRegularExpression(pattern: #"(?:\]\(([^)\s]+)\)|\b((?:scripts|references|assets|examples)/[^\s`<>()]+))"#)
+
     static func build(context: AnalysisContext, agents: [Agent], configuration: ConfigurationAnalysis,
                       read: (String) -> String?) -> KnowledgeAnalysis {
+        DiscoveryTree.withCache {
+            buildCached(context: context, agents: agents, configuration: configuration, read: read)
+        }
+    }
+
+    private static func buildCached(context: AnalysisContext, agents: [Agent], configuration: ConfigurationAnalysis,
+                                    read: (String) -> String?) -> KnowledgeAnalysis {
         var output = KnowledgeAnalysis()
         let root = context.projectRoot
         let cwd = context.workingDirectory.isEmpty ? root : context.workingDirectory
@@ -12,10 +23,26 @@ import Foundation
         let familyAgents = agents.filter {
             $0.id.components(separatedBy: "::").first == context.agentID && ($0.projectRoot == nil || $0.projectRoot == root)
         }
+        // Pre-index consumers per file path once: O(total files) instead of O(skills × agents × files).
+        var consumersByPath: [String: Set<String>] = [:]
+        for agent in agents {
+            let shortName = agent.name.components(separatedBy: " (").first ?? agent.name
+            for file in agent.files where file.role == .skills {
+                consumersByPath[file.path, default: []].insert(shortName)
+            }
+        }
+        var canonicalCache: [String: String?] = [:]
+        func cachedCanonical(_ p: String) -> String? {
+            if let hit = canonicalCache[p] { return hit }
+            let val = AppPaths.canonicalPath(p)
+            canonicalCache[p] = val
+            return val
+        }
         var seen = Set<String>()
         for file in familyAgents.flatMap(\.files) where file.exists && file.role == .skills {
             guard seen.insert(file.path).inserted, seen.count <= 1_000, let text = read(file.path) else { continue }
-            let folder = (file.path as NSString).deletingLastPathComponent
+            let folder = DiscoveryTree.parent(file.path) ?? (file.path as NSString).deletingLastPathComponent
+            let folderName = URL(fileURLWithPath: folder).lastPathComponent
             let local = !root.isEmpty && file.path.hasPrefix(root + "/")
             let markers = ["/.agents/skills/", "/.claude/skills/", "/.gemini/skills/", "/.opencode/skills/"]
             if local, let marker = markers.first(where: { file.path.contains($0) }), let range = file.path.range(of: marker) {
@@ -24,31 +51,41 @@ import Foundation
             }
             let parsed = Frontmatter.parse(text)
             let header = parsed.header
-            let name = header?.name ?? URL(fileURLWithPath: folder).lastPathComponent
+            let name = header?.name ?? folderName
             var issues: [String] = []
             if let issue = parsed.issue { issues.append(issue) }
             if header == nil { issues.append("A skill requires YAML frontmatter with name and description.") }
-            if name.range(of: "^[a-z0-9]+(?:-[a-z0-9]+)*$", options: .regularExpression) == nil || name.count > 64 {
+            if name.count > 64 || skillNameRegex.firstMatch(in: name, range: NSRange(name.startIndex..., in: name)) == nil {
                 issues.append("Skill name must use lowercase letters, digits and single hyphens, up to 64 characters.")
             }
-            if header?.name != nil, name != URL(fileURLWithPath: folder).lastPathComponent { issues.append("Skill name differs from its folder name.") }
+            if header?.name != nil, name != folderName { issues.append("Skill name differs from its folder name.") }
             if header?.description?.isEmpty != false || (header?.description?.count ?? 0) > 1_024 { issues.append("Skill description is missing or exceeds 1,024 characters.") }
-            if parsed.body.components(separatedBy: "\n").count > 500 { issues.append("Consider moving long instructions into referenced resources.") }
+            var lineBreaks = 0
+            for b in parsed.body.utf8 where b == 0x0A {
+                lineBreaks += 1
+                if lineBreaks >= 500 { break }
+            }
+            if lineBreaks >= 500 { issues.append("Consider moving long instructions into referenced resources.") }
             let tree = DiscoveryTree.scan(root: folder)
             if tree.truncated { issues.append("Package inspection reached its traversal limit.") }
             if tree.skippedLinks > 0 { issues.append("Package contains links that were not traversed.") }
-            var resources = tree.files.filter { $0 != file.path }.prefix(500).map {
-                KnowledgeResource(path: $0, name: String($0.dropFirst(folder.count + 1)), state: "Available")
+            var resources: [KnowledgeResource] = []
+            var resourcePaths = Set<String>()
+            for resPath in tree.files where resPath != file.path {
+                guard resources.count < 500 else { break }
+                resourcePaths.insert(resPath)
+                resources.append(KnowledgeResource(path: resPath, name: String(resPath.dropFirst(folder.count + 1)), state: "Available"))
             }
             for ref in references(in: parsed.body, importsOnly: false).prefix(500) {
-                let path = (folder as NSString).appendingPathComponent(ref)
-                guard !resources.contains(where: { $0.path == path }) else { continue }
-                let safe = safeReference(ref, base: folder, boundary: folder)
-                resources.append(.init(path: safe ?? path, name: ref, state: safe == nil ? "Outside scope" :
+                let path = DiscoveryTree.join(folder, ref)
+                guard !resourcePaths.contains(path) else { continue }
+                let safe = safeReference(ref, base: folder, boundary: folder, canonical: cachedCanonical)
+                let finalPath = safe ?? path
+                resourcePaths.insert(path)
+                resources.append(.init(path: finalPath, name: ref, state: safe == nil ? "Outside scope" :
                     FileManager.default.fileExists(atPath: safe!) ? "Available" : "Missing"))
             }
-            let consumers = Array(Set(agents.filter { $0.files.contains { $0.path == file.path } }
-                .map { $0.name.components(separatedBy: " (").first ?? $0.name })).sorted()
+            let consumers = (consumersByPath[file.path] ?? []).sorted()
             let plugin = SkillGrouping.isPlugin(path: file.path)
             let system = file.readOnly && !plugin
             var metadata: [String: String] = [:]
@@ -61,11 +98,12 @@ import Foundation
             }
             metadata = metadata.mapValues { Secrets.displayText($0, masking: true) }
             let rank = context.agentID == "claude-code" ? (system ? 40 : plugin ? 10 : local ? 20 : 30) : (system ? 5 : plugin ? 10 : local ? 30 : 20)
+            let bodyPreview = parsed.body.count > 20_000 ? String(parsed.body.prefix(20_000)) : parsed.body
             output.skills.append(.init(path: file.path, name: Secrets.displayText(name, masking: true),
                 description: Secrets.displayText(header?.description ?? "", masking: true), metadata: metadata, consumers: consumers,
                 state: plugin ? "Activation not verified" : header?.disableModelInvocation == true ? "Manual invocation" : "Discovered",
                 readOnly: file.readOnly, issues: issues, resources: resources, bytes: text.utf8.count,
-                body: Secrets.maskText(String(parsed.body.prefix(20_000)), format: .markdown, masking: true),
+                body: Secrets.maskText(bodyPreview, format: .markdown, masking: true),
                 rank: rank + (file.path.contains("/.agents/skills/") && context.agentID == "gemini-cli" ? 1 : 0)))
         }
         let groups = Dictionary(grouping: output.skills.indices, by: { output.skills[$0].name })
@@ -329,23 +367,38 @@ import Foundation
         }
     }
     static func safeReference(_ reference: String, base: String, boundary: String) -> String? {
+        safeReference(reference, base: base, boundary: boundary, canonical: AppPaths.canonicalPath)
+    }
+
+    private static func safeReference(_ reference: String, base: String, boundary: String,
+                                      canonical: (String) -> String?) -> String? {
         guard !reference.contains("://"), !reference.hasPrefix("~"), !reference.hasPrefix("/"),
-              let root = AppPaths.canonicalPath(boundary),
-              let target = AppPaths.canonicalPath((base as NSString).appendingPathComponent(reference)), target.hasPrefix(root + "/") else { return nil }
+              let root = canonical(boundary),
+              let target = canonical((base as NSString).appendingPathComponent(reference)), target.hasPrefix(root + "/") else { return nil }
         return target
     }
+
     static func references(in text: String, importsOnly: Bool) -> [String] {
-        var text = text
         if importsOnly {
+            guard text.utf8.contains(UInt8(ascii: "@")) else { return [] }
+        } else {
+            let hasLinkOrAsset = Linter.containsBytes(text, "](")
+                || Linter.containsBytes(text, "scripts/")
+                || Linter.containsBytes(text, "references/")
+                || Linter.containsBytes(text, "assets/")
+                || Linter.containsBytes(text, "examples/")
+            guard hasLinkOrAsset else { return [] }
+        }
+        var text = text
+        if importsOnly && (Linter.containsBytes(text, "```") || Linter.containsBytes(text, "~~~")) {
             var fenced = false
             text = text.components(separatedBy: "\n").compactMap { line in
-                if line.trimmingCharacters(in: .whitespaces).hasPrefix("```") || line.trimmingCharacters(in: .whitespaces).hasPrefix("~~~") { fenced.toggle(); return nil }
+                let trimmed = line.trimmingCharacters(in: .whitespaces)
+                if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") { fenced.toggle(); return nil }
                 return fenced ? nil : line
             }.joined(separator: "\n")
         }
-        let pattern = importsOnly ? #"(?m)(?:^|\s)@([^\s`<>()]+)"# :
-            #"(?:\]\(([^)\s]+)\)|\b((?:scripts|references|assets|examples)/[^\s`<>()]+))"#
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
+        let regex = importsOnly ? importsRegex : resourceRefsRegex
         let ns = text as NSString
         var seen = Set<String>()
         return regex.matches(in: text, range: NSRange(location: 0, length: ns.length)).compactMap { match in

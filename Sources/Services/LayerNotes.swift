@@ -59,30 +59,43 @@ extension ConfigStore {
     }
 
     func layerNotes(for path: String) -> [String: LayerNote] {
+        let rev = analysisRevision
+        let prefProject = preferredAnalysisProject
+        if let cached = layerNotesCache[path], cached.revision == rev, cached.project == prefProject {
+            return cached.value
+        }
+        let result: [String: LayerNote]
         // Orca homes are not modeled by the resolver: explain each key from
         // what Orca copies, merges or keeps instead (`OrcaIntegration.layerNotes`).
-        if OrcaIntegration.home(containing: path) != nil { return orcaLayerNotes(for: path) }
-        guard let context = layerContext(for: path) else { return [:] }
-        let analysis = configurationAnalysis(context)
-        let target = AppPaths.canonicalPath(path) ?? path
-        let project = DocsCatalog.settingsScope(filePath: path) == .user && !context.projectRoot.isEmpty
-            ? projectLabel(context.projectRoot) : nil
-        var notes: [String: LayerNote] = [:]
-        for setting in analysis.settings {
-            let own = setting.origins.last { (AppPaths.canonicalPath($0.source) ?? $0.source) == target }
-            guard let own, ["Shadowed", "Excluded", "Restricted", "Conditional", "Unresolved"].contains(own.state) else { continue }
-            let winner = setting.origins.last {
-                ["Applied", "Conditional", "Merged"].contains($0.state)
-                    && (AppPaths.canonicalPath($0.source) ?? $0.source) != target
+        if OrcaIntegration.home(containing: path) != nil {
+            result = orcaLayerNotes(for: path)
+        } else if let context = layerContext(for: path) {
+            let analysis = configurationAnalysis(context)
+            let target = AppPaths.canonicalPath(path) ?? path
+            let project = DocsCatalog.settingsScope(filePath: path) == .user && !context.projectRoot.isEmpty
+                ? projectLabel(context.projectRoot) : nil
+            var notes: [String: LayerNote] = [:]
+            for setting in analysis.settings {
+                let own = setting.origins.last { (AppPaths.canonicalPath($0.source) ?? $0.source) == target }
+                guard let own, ["Shadowed", "Excluded", "Restricted", "Conditional", "Unresolved"].contains(own.state) else { continue }
+                let winner = setting.origins.last {
+                    ["Applied", "Conditional", "Merged"].contains($0.state)
+                        && (AppPaths.canonicalPath($0.source) ?? $0.source) != target
+                }
+                let reason = own.reason.isEmpty
+                    ? (own.state == "Shadowed" ? "A higher-precedence layer sets this key." : "")
+                    : own.reason
+                notes[setting.name] = LayerNote(state: own.state, reason: reason,
+                                                effectiveValue: winner == nil ? nil : setting.value,
+                                                effectiveSource: winner?.source, project: project)
             }
-            let reason = own.reason.isEmpty
-                ? (own.state == "Shadowed" ? "A higher-precedence layer sets this key." : "")
-                : own.reason
-            notes[setting.name] = LayerNote(state: own.state, reason: reason,
-                                            effectiveValue: winner == nil ? nil : setting.value,
-                                            effectiveSource: winner?.source, project: project)
+            result = notes
+        } else {
+            result = [:]
         }
-        return notes
+        if layerNotesCache.count > 64 { layerNotesCache.removeAll(keepingCapacity: true) }
+        layerNotesCache[path] = (rev, prefProject, result)
+        return result
     }
 
     /// Per-key notes for a structured file in an Orca home, from the copy

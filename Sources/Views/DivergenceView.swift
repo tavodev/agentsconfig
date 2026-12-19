@@ -45,14 +45,14 @@ struct DivergenceView: View {
                 }
 
                 if !project.isEmpty {
-                    VStack(alignment: .leading, spacing: 8) {
+                    LazyVStack(alignment: .leading, spacing: 8) {
                         CPSectionHeader(title: L("This project"), trailing: "\(project.count)")
                         ForEach(project) { DivergenceRow(divergence: $0) }
                     }
                 }
 
                 if !global.isEmpty {
-                    VStack(alignment: .leading, spacing: 8) {
+                    LazyVStack(alignment: .leading, spacing: 8) {
                         CPSectionHeader(title: L("Global"), trailing: "\(global.count)")
                         ForEach(global) { DivergenceRow(divergence: $0) }
                     }
@@ -152,7 +152,7 @@ private struct DivergenceRow: View {
                                 .font(.system(size: 11.5, weight: .medium))
                                 .foregroundStyle(theme.inkSecondary)
                             ForEach(divergence.missingFamilies, id: \.self) { family in
-                                Button(L("Copy to %@", AgentRegistry.definitions.first { $0.id == family }?.name ?? family)) {
+                                Button(L("Copy to %@", store.agentDisplayName(for: family))) {
                                     store.copySkill(from: source.path, to: family, scope: divergence.scope)
                                 }
                                 .buttonStyle(.bordered)

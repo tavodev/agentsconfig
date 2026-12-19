@@ -42,7 +42,7 @@ struct MarkdownPreview: View {
                 .padding(.horizontal, 18).padding(.vertical, 10)
                 Divider()
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 0) {
+                    LazyVStack(alignment: .leading, spacing: 0) {
                         if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                             Card {
                                 Label(fileExists ? L("Empty file — edit it in the Source tab.")

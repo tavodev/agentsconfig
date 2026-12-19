@@ -39,12 +39,13 @@ enum DocsCatalog {
 
         @MainActor var localizedSummary: String { Loc.shared.lang == .es ? (summaryES ?? summary) : summary }
         /// Summary without Markdown code ticks, for native tooltips and VoiceOver.
-        @MainActor var plainSummary: String { localizedSummary.replacingOccurrences(of: "`", with: "") }
+        @MainActor var plainSummary: String {
+            let text = localizedSummary
+            return text.utf8.contains(0x60) ? text.replacingOccurrences(of: "`", with: "") : text
+        }
         /// Summary rendered as inline Markdown so `code` spans show as code.
         @MainActor var attributedSummary: AttributedString {
-            (try? AttributedString(markdown: localizedSummary,
-                                   options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
-                ?? AttributedString(localizedSummary)
+            DocsCatalog.cachedAttributedSummary(localizedSummary)
         }
         @MainActor var localizedValues: [String: String]? {
             Loc.shared.lang == .es ? (valuesES ?? values) : values
@@ -448,6 +449,55 @@ enum DocsCatalog {
         )),
     ]
 
+    // MARK: - AttributedSummary & KeyDoc caches
+
+    @MainActor private static var attributedSummaryCache: [String: AttributedString] = [:]
+
+    @MainActor static func cachedAttributedSummary(_ text: String) -> AttributedString {
+        if let hit = attributedSummaryCache[text] { return hit }
+        // Fast path: plain text without inline Markdown tokens skips the Markdown parser.
+        let hasMarkup = text.utf8.contains { $0 == 0x60 || $0 == 0x2A || $0 == 0x5F || $0 == 0x5B || $0 == 0x7E || $0 == 0x5C }
+        let rendered: AttributedString
+        if hasMarkup {
+            rendered = (try? AttributedString(markdown: text,
+                                              options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+                ?? AttributedString(text)
+        } else {
+            rendered = AttributedString(text)
+        }
+        if attributedSummaryCache.count > 2_000 { attributedSummaryCache.removeAll(keepingCapacity: true) }
+        attributedSummaryCache[text] = rendered
+        return rendered
+    }
+
+    /// Pre-resolved lookup bound to a single file path so rendering hundreds of
+    /// rows does not repeat Orca/suffix resolution on every row.
+    struct KeyLookup: Sendable {
+        let sourceIndex: Int?
+        func doc(for keyPath: [String]) -> KeyDoc? {
+            guard let sourceIndex else { return nil }
+            return DocsCatalog.keyDoc(sourceIndex: sourceIndex, keyPath: keyPath)
+        }
+    }
+
+    static func keyLookup(for filePath: String) -> KeyLookup {
+        KeyLookup(sourceIndex: keySourceIndex(for: filePath))
+    }
+
+    private static func keySourceIndex(for filePath: String) -> Int? {
+        if let equivalent = OrcaIntegration.equivalentPath(for: filePath) {
+            return keySourceIndex(for: equivalent)
+        }
+        return keySources.firstIndex(where: { ConfigFileContext.matches(filePath, suffix: $0.suffix) })
+    }
+
+    private struct KeyDocCacheKey: Hashable {
+        let sourceIndex: Int
+        let keyPath: [String]
+    }
+    private static let keyDocLock = NSLock()
+    nonisolated(unsafe) private static var keyDocCache: [KeyDocCacheKey: KeyDoc?] = [:]
+
     // MARK: - Key docs
 
     /// Resolution order: the official reference entry for the exact key
@@ -455,45 +505,109 @@ enum DocsCatalog {
     /// exact key, a reference `<id>` placeholder pattern, and finally the
     /// curated entry for the last segment. Every result links to the docs.
     static func keyDoc(filePath: String, keyPath: [String]) -> KeyDoc? {
-        if let equivalent = OrcaIntegration.equivalentPath(for: filePath) { return keyDoc(filePath: equivalent, keyPath: keyPath) }
-        guard let source = keySources.first(where: { ConfigFileContext.matches(filePath, suffix: $0.suffix) }) else { return nil }
-        let curated = source.curated[keyPath.joined(separator: ".")]
-            ?? matchReferenceKey(keyPath, in: source.curatedPatterns).flatMap { source.curated[$0.key] }
-        if let ref = source.reference(keyPath), ref.exact || curated == nil {
+        guard let sourceIndex = keySourceIndex(for: filePath) else { return nil }
+        return keyDoc(sourceIndex: sourceIndex, keyPath: keyPath)
+    }
+
+    fileprivate static func keyDoc(sourceIndex: Int, keyPath: [String]) -> KeyDoc? {
+        let cacheKey = KeyDocCacheKey(sourceIndex: sourceIndex, keyPath: keyPath)
+        keyDocLock.lock()
+        if let hit = keyDocCache[cacheKey] {
+            keyDocLock.unlock()
+            return hit
+        }
+        keyDocLock.unlock()
+
+        let source = keySources[sourceIndex]
+        let dotted = keyPath.joined(separator: ".")
+        let curated = source.curated[dotted]
+            ?? source.curatedPatternIndex.match(keyPath).flatMap { source.curated[$0.key] }
+        let resolved: KeyDoc?
+        if let ref = source.reference(keyPath, dotted), ref.exact || curated == nil {
             var doc = ref.doc
             if let curated {
                 doc.values = curated.values
                 doc.valuesES = curated.valuesES
                 doc.defaultValue = curated.defaultValue
             }
-            return doc
+            resolved = doc
+        } else if var doc = curated ?? keyPath.last.flatMap({ source.curated[$0] }) {
+            if doc.docsURL == nil { doc.docsURL = source.url(keyPath) }
+            resolved = doc
+        } else {
+            resolved = nil
         }
-        guard var doc = curated ?? keyPath.last.flatMap({ source.curated[$0] }) else { return nil }
-        if doc.docsURL == nil { doc.docsURL = source.url(keyPath) }
-        return doc
+
+        keyDocLock.lock()
+        if keyDocCache.count > 4_000 { keyDocCache.removeAll(keepingCapacity: true) }
+        keyDocCache[cacheKey] = resolved
+        keyDocLock.unlock()
+        return resolved
+    }
+
+    /// O(1) exact-key + segment-count-indexed wildcard matcher for reference
+    /// and curated key tables.
+    private struct PatternIndex: Sendable {
+        let exact: [String: String]
+        let wildcardsByCount: [Int: [(key: String, segs: [String])]]
+
+        init(keys: [String]) {
+            var exact: [String: String] = [:]
+            var wildcards: [Int: [(key: String, segs: [String])]] = [:]
+            for key in keys where !key.contains(" ") {
+                let cleaned = key.contains("[]") ? key.replacingOccurrences(of: "[]", with: "") : key
+                let segs = cleaned.split(separator: ".").map(String.init)
+                let hasWildcard = segs.contains { $0.hasPrefix("<") && $0.hasSuffix(">") }
+                if !hasWildcard {
+                    if let existing = exact[cleaned] {
+                        if key < existing { exact[cleaned] = key }
+                    } else {
+                        exact[cleaned] = key
+                    }
+                } else {
+                    wildcards[segs.count, default: []].append((key, segs))
+                }
+            }
+            self.exact = exact
+            self.wildcardsByCount = wildcards
+        }
+
+        func match(_ keyPath: [String], dotted: String? = nil) -> (key: String, wildcards: Int)? {
+            let joined = dotted ?? keyPath.joined(separator: ".")
+            if let exactKey = exact[joined] { return (exactKey, 0) }
+            guard let candidates = wildcardsByCount[keyPath.count] else { return nil }
+            return DocsCatalog.matchReferenceKey(keyPath, in: candidates)
+        }
     }
 
     private struct KeySource: Sendable {
         let suffix: String
         let curated: [String: KeyDoc]
+        /// Pre-indexed curated keys with `<name>` placeholders (computed once).
+        let curatedPatternIndex: PatternIndex
         /// Entry from the generated official reference, already linked.
-        var reference: @Sendable ([String]) -> (doc: KeyDoc, exact: Bool)? = { _ in nil }
+        let reference: @Sendable ([String], String) -> (doc: KeyDoc, exact: Bool)?
         /// Best official link for a curated key.
         let url: @Sendable ([String]) -> URL?
 
-        /// Curated keys with `<name>` placeholders (e.g. `modelSettings.<model>`).
-        var curatedPatterns: [(key: String, segs: [String])] {
-            curated.keys.filter { $0.contains("<") }.map { ($0, $0.split(separator: ".").map(String.init)) }
+        init(suffix: String, curated: [String: KeyDoc],
+             reference: @escaping @Sendable ([String], String) -> (doc: KeyDoc, exact: Bool)? = { _, _ in nil },
+             url: @escaping @Sendable ([String]) -> URL?) {
+            self.suffix = suffix
+            self.curated = curated
+            self.curatedPatternIndex = PatternIndex(keys: curated.keys.filter { $0.contains("<") })
+            self.reference = reference
+            self.url = url
         }
     }
 
     private static let claudeSource = KeySource(
         suffix: ".claude/settings.json", curated: claudeKeys,
-        reference: { claudeReferenceDoc($0) },
+        reference: { claudeReferenceDoc($0, dotted: $1) },
         url: { claudeReferenceURL($0) ?? URL(string: "https://code.claude.com/docs/en/settings") })
     private static let codexSource = KeySource(
         suffix: ".codex/config.toml", curated: codexKeys,
-        reference: { codexReferenceDoc($0) },
+        reference: { codexReferenceDoc($0, dotted: $1) },
         url: { _ in codexReferenceURL })
     private static let opencodeURL = URL(string: "https://opencode.ai/docs/config/")
     private static let geminiURL = URL(string: "https://geminicli.com/docs/reference/configuration/")
@@ -506,13 +620,13 @@ enum DocsCatalog {
                   reference: claudeSource.reference, url: claudeSource.url),
         codexSource,
         KeySource(suffix: "opencode.json", curated: opencodeKeys,
-                  reference: { patternReferenceDoc($0, table: opencodeReference, patterns: opencodePatterns, url: opencodeURL) },
+                  reference: { patternReferenceDoc($0, dotted: $1, table: opencodeReference, index: opencodePatternIndex, url: opencodeURL) },
                   url: { _ in opencodeURL }),
         KeySource(suffix: "opencode.jsonc", curated: opencodeKeys,
-                  reference: { patternReferenceDoc($0, table: opencodeReference, patterns: opencodePatterns, url: opencodeURL) },
+                  reference: { patternReferenceDoc($0, dotted: $1, table: opencodeReference, index: opencodePatternIndex, url: opencodeURL) },
                   url: { _ in opencodeURL }),
         KeySource(suffix: ".gemini/settings.json", curated: geminiKeys,
-                  reference: { patternReferenceDoc($0, table: geminiReference, patterns: geminiPatterns, url: geminiURL) },
+                  reference: { patternReferenceDoc($0, dotted: $1, table: geminiReference, index: geminiPatternIndex, url: geminiURL) },
                   url: { _ in geminiURL }),
     ]
 
@@ -534,21 +648,21 @@ enum DocsCatalog {
         return nil
     }
 
-    private static func claudeReferenceDoc(_ keyPath: [String]) -> (doc: KeyDoc, exact: Bool)? {
-        guard let entry = claudeReference[keyPath.joined(separator: ".")] else { return nil }
+    private static func claudeReferenceDoc(_ keyPath: [String], dotted: String) -> (doc: KeyDoc, exact: Bool)? {
+        guard let entry = claudeReference[dotted] else { return nil }
         var doc = KeyDoc(entry.en, es: entry.es, docsURL: claudeReferenceURL(keyPath))
         doc.spec = entry.spec
         return (doc, true)
     }
 
-    private static func codexReferenceDoc(_ keyPath: [String]) -> (doc: KeyDoc, exact: Bool)? {
-        patternReferenceDoc(keyPath, table: codexReference, patterns: codexReferencePatterns, url: codexReferenceURL)
+    private static func codexReferenceDoc(_ keyPath: [String], dotted: String) -> (doc: KeyDoc, exact: Bool)? {
+        patternReferenceDoc(keyPath, dotted: dotted, table: codexReference, index: codexPatternIndex, url: codexReferenceURL)
     }
 
-    private static func patternReferenceDoc(_ keyPath: [String], table: [String: ReferenceEntry],
-                                            patterns: [(key: String, segs: [String])],
+    private static func patternReferenceDoc(_ keyPath: [String], dotted: String, table: [String: ReferenceEntry],
+                                            index: PatternIndex,
                                             url: URL?) -> (doc: KeyDoc, exact: Bool)? {
-        guard let match = matchReferenceKey(keyPath, in: patterns),
+        guard let match = index.match(keyPath, dotted: dotted),
               let entry = table[match.key] else { return nil }
         var doc = KeyDoc(entry.en, es: entry.es, docsURL: url)
         doc.spec = entry.spec
@@ -560,13 +674,9 @@ enum DocsCatalog {
             (key, key.replacingOccurrences(of: "[]", with: "").split(separator: ".").map(String.init))
         }
     }
-    private static let geminiPatterns = referencePatterns(geminiReference)
-    private static let opencodePatterns = referencePatterns(opencodeReference)
-
-    /// Reference keys split into segments; `[]` array markers are dropped
-    /// (the tree's key path skips array indices) and `<name>` segments
-    /// match any single key.
-    private static let codexReferencePatterns = referencePatterns(codexReference)
+    private static let geminiPatternIndex = PatternIndex(keys: Array(geminiReference.keys))
+    private static let opencodePatternIndex = PatternIndex(keys: Array(opencodeReference.keys))
+    private static let codexPatternIndex = PatternIndex(keys: Array(codexReference.keys))
 
     /// Curated table for a settings file (used to add documented sub-fields).
     static func curatedKeys(filePath: String) -> [String: KeyDoc] {
