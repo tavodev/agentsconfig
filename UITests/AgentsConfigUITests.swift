@@ -188,7 +188,7 @@ final class AgentsConfigUITests: XCTestCase {
         let path = home.appendingPathComponent(".claude/settings.json")
         let original = try Data(contentsOf: path)
         open(".claude/settings.json", home: home, app: app)
-        app.typeKey("2", modifierFlags: .command)
+        app.typeKey("3", modifierFlags: .command)
         let editor = app.textViews["source-editor"]
         XCTAssertTrue(editor.waitForExistence(timeout: 5))
         editor.click(); app.typeKey("a", modifierFlags: .command); editor.typeText(#"{"model":"restore-me"}"#)
@@ -213,7 +213,7 @@ final class AgentsConfigUITests: XCTestCase {
     @MainActor func testSourceBuffersAndUndoStayWithTheirFile() throws {
         let (app, home, suite) = try fixture(); defer { cleanup(app, home, suite) }
         open(".claude/settings.json", home: home, app: app)
-        app.typeKey("2", modifierFlags: .command)
+        app.typeKey("3", modifierFlags: .command)
         let editor = app.textViews["source-editor"]
         XCTAssertTrue(editor.waitForExistence(timeout: 5))
         editor.click(); app.typeKey("a", modifierFlags: .command); editor.typeText(#"{"model":"draft-A"}"#)
@@ -275,7 +275,7 @@ final class AgentsConfigUITests: XCTestCase {
     @MainActor func testSourceSaveRequiresReviewAndCancelKeepsDisk() throws {
         let (app, home, suite) = try fixture(); defer { cleanup(app, home, suite) }
         open(".claude/settings.json", home: home, app: app)
-        app.typeKey("2", modifierFlags: .command)
+        app.typeKey("3", modifierFlags: .command)
         let editor = app.textViews["source-editor"]
         XCTAssertTrue(editor.waitForExistence(timeout: 5))
         editor.click(); app.typeKey("a", modifierFlags: .command); editor.typeText(#"{"model":"ui-reviewed"}"#)
@@ -388,7 +388,7 @@ final class AgentsConfigUITests: XCTestCase {
     @MainActor func testRedesignConflictKeepsDraftAndDiskUntilReview() throws {
         let (app, home, suite) = try fixture(); defer { cleanup(app, home, suite) }
         open(".claude/settings.json", home: home, app: app)
-        app.typeKey("2", modifierFlags: .command)
+        app.typeKey("3", modifierFlags: .command)
         let editor = app.textViews["source-editor"]
         XCTAssertTrue(editor.waitForExistence(timeout: 5))
         editor.click(); app.typeKey("a", modifierFlags: .command)
@@ -706,7 +706,7 @@ final class AgentsConfigUITests: XCTestCase {
         let bPath = home.appendingPathComponent(".claude/mcp.json")
         let aOriginal = try String(contentsOf: aPath, encoding: .utf8)
         open(".claude/settings.json", home: home, app: app)
-        app.typeKey("2", modifierFlags: .command)
+        app.typeKey("3", modifierFlags: .command)
         let editor = app.textViews["source-editor"]
         XCTAssertTrue(editor.waitForExistence(timeout: 5))
         editor.click(); app.typeKey("a", modifierFlags: .command); editor.typeText(#"{"model":"draft-A"}"#)
@@ -731,7 +731,7 @@ final class AgentsConfigUITests: XCTestCase {
         let (app, home, suite) = try fixture(); defer { cleanup(app, home, suite) }
         let path = home.appendingPathComponent(".claude/settings.json")
         open(".claude/settings.json", home: home, app: app)
-        app.typeKey("2", modifierFlags: .command)
+        app.typeKey("3", modifierFlags: .command)
         let editor = app.textViews["source-editor"]
         XCTAssertTrue(editor.waitForExistence(timeout: 5))
         editor.click(); app.typeKey("a", modifierFlags: .command); editor.typeText(#"{"model":"mine-one"}"#)
@@ -792,7 +792,7 @@ final class AgentsConfigUITests: XCTestCase {
         let path = home.appendingPathComponent(".claude/settings.json")
         let original = try String(contentsOf: path, encoding: .utf8)
         open(".claude/settings.json", home: home, app: app)
-        app.typeKey("2", modifierFlags: .command)
+        app.typeKey("3", modifierFlags: .command)
         let editor = app.textViews["source-editor"]
         XCTAssertTrue(editor.waitForExistence(timeout: 5))
         editor.click(); app.typeKey("a", modifierFlags: .command); editor.typeText(#"{"model":"history-v2"}"#)
@@ -964,7 +964,7 @@ final class AgentsConfigUITests: XCTestCase {
 
         // 1) Independent buffers + per-file undo.
         open(".claude/settings.json", home: home, app: app)
-        app.typeKey("2", modifierFlags: .command)
+        app.typeKey("3", modifierFlags: .command)
         let editor = app.textViews["source-editor"]
         XCTAssertTrue(editor.waitForExistence(timeout: 5))
         editor.click(); app.typeKey("a", modifierFlags: .command); editor.typeText(#"{"model":"int-A"}"#)
@@ -1148,6 +1148,64 @@ final class AgentsConfigUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [revealed], timeout: 5), .completed)
         // After the jump, the table under the bottom heading is on screen.
         XCTAssertTrue(textElement("Alpha", in: app).isHittable)
+    }
+
+    /// Issue #35: real UI timing for Source keystrokes and file/destination
+    /// switching against a populated synthetic fixture home.
+    @MainActor func testSourceEditingAndNavigationLatency() throws {
+        let (app, home, suite) = try fixture(); defer { cleanup(app, home, suite) }
+
+        // Populate a larger synthetic fixture (25 MCP servers, 15 skills per family).
+        var claudeServers: [String] = []
+        var codexToml = "# Codex benchmark fixture\nmodel = \"fixture\"\n"
+        for i in 0..<25 {
+            claudeServers.append("\n    \"srv-\(i)\": {\"command\": \"npx\", \"args\": [\"-y\", \"@fake/mcp-\(i)@1.0.0\"]}")
+            codexToml += "\n[mcp_servers.srv-\(i)]\ncommand = \"npx\"\nargs = [\"-y\", \"@fake/mcp-\(i)@1.0.0\"]\n"
+        }
+        try ("{\"mcpServers\":{" + claudeServers.joined(separator: ",") + "\n}}\n")
+            .write(to: home.appendingPathComponent(".claude.json"), atomically: true, encoding: .utf8)
+        try codexToml.write(to: home.appendingPathComponent(".codex/config.toml"), atomically: true, encoding: .utf8)
+        for family in [".claude/skills", ".codex/skills"] {
+            for i in 0..<15 {
+                let dir = home.appendingPathComponent("\(family)/skill-\(i)")
+                try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                try "---\nname: skill-\(i)\ndescription: Synthetic UI perf skill \(i)\n---\nBody \(i)\n"
+                    .write(to: dir.appendingPathComponent("SKILL.md"), atomically: true, encoding: .utf8)
+            }
+        }
+        click("rescan", in: app)
+        open(".claude/settings.json", home: home, app: app)
+        app.typeKey("3", modifierFlags: .command)
+        let editor = app.textViews["source-editor"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 5))
+        editor.click()
+        app.typeKey(.rightArrow, modifierFlags: .command)
+
+        // Measure 30 sequential keystrokes while dirty.
+        let payload = " // perf-keystroke-probe-12345"
+        let editStart = CFAbsoluteTimeGetCurrent()
+        editor.typeText(payload)
+        let editMs = (CFAbsoluteTimeGetCurrent() - editStart) * 1_000
+        let perKeyMs = editMs / Double(payload.count)
+        XCTAssertTrue((editor.value as? String ?? "").contains("perf-keystroke-probe-12345"))
+
+        // Measure 5 destination / file switches across MCP, Analysis, Codex, and Claude.
+        let navStart = CFAbsoluteTimeGetCurrent()
+        click("destination-mcp", in: app)
+        click("destination-analysis", in: app)
+        open(".codex/config.toml", agent: "codex", home: home, app: app)
+        open(".claude/mcp.json", home: home, app: app)
+        open(".claude/settings.json", home: home, app: app)
+        let navMs = (CFAbsoluteTimeGetCurrent() - navStart) * 1_000
+        XCTAssertTrue((editor.value as? String ?? "").contains("perf-keystroke-probe-12345"))
+
+        let summary = String(format: "UI_BENCH issue=#35 keys=%d edit_total_ms=%.1f edit_per_key_ms=%.2f nav_5_switches_ms=%.1f nav_avg_ms=%.1f",
+                             payload.count, editMs, perKeyMs, navMs, navMs / 5.0)
+        print(summary)
+        let report = XCTAttachment(string: summary)
+        report.name = "UI performance benchmark"
+        report.lifetime = .keepAlways
+        add(report)
     }
 
 }

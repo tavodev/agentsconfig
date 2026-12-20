@@ -88,8 +88,30 @@ projects of 300 folders each, median of 5–30 runs:
 | Sidebar render (divergences, global + one project) | 33 ms | < 0.01 ms (memoized) |
 | MCP matrix render | 2.9 ms | 0.05 ms |
 
-Per-keystroke and selection-change UI costs were not measured; that remains
-open in #35.
+Per-keystroke and selection-change UI costs were not measured in that run; on
+2026-12-19 they were verified for [#35](https://github.com/tavodev/agentsconfig/issues/35)
+on macOS 26.7.3 and Xcode 26.1.1 (17B100), Apple Silicon:
+
+- **Observation & render invalidation (`ScanPerformanceTests.keystrokesDoNotInvalidateDirtyPathsOrWorkspaceAnalyses`)**:
+  guarding `dirtyPaths` membership transitions in `ConfigStore.updateEdit` and
+  short-circuiting `!context.coordinator.isEditing` in `CodeEditor.updateNSView`
+  reduced `dirtyPaths` `@Observable` invalidations on keystrokes 2..50 from
+  49/49 to **0/49** (1 on clean→dirty, 1 on dirty→clean) with **0/50**
+  invalidations across `fleetHealth`, `divergences`, `mcpMatrixSummary`,
+  `hookMap`, `configurationAnalysis`, and `knowledgeAnalysis`.
+- **Hostless suite + `-O` benchmark**: 435 tests in 42 suites passed (17.33 s);
+  `ScanBenchmarkTests` (`SWIFT_OPTIMIZATION_LEVEL=-O`, 615 tracked files / 512
+  documents): cached `divergences` `0.00 ms`, `mcpMatrixSummary` `0.07 ms`,
+  `.claude.json` click (`parsedTree` + `settingsCatalog` + 100 `keyDocs`)
+  `0.03 ms`, `hookMap` `0.00 ms`, `fleetHealth` `0.00 ms` (`1.50 ms` uncached),
+  and 50 temp-file events in `~/.codex` `1.11 ms`.
+- **Isolated graphical run (`AgentsConfigUITestHost`, unlocked session)**:
+  `AgentsConfigUITests/testSourceEditingAndNavigationLatency` executed and
+  passed against a synthetic fixture home with 25 MCP servers per family and 15
+  skills per family (30 Source keystrokes + 5 destination/file switches across
+  MCP Hub, Knowledge/Analysis, Codex, and Claude; end-to-end XCUITest wall time
+  including AX IPC: `21.37 s` for 30 synthesized keystrokes and `23.79 s` for 5
+  full UI switches, zero dropped characters and dirty buffer preserved).
 
 ```bash
 xcodegen generate

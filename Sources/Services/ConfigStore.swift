@@ -2298,9 +2298,9 @@ final class ConfigStore {
         }
         edits[path] = text
         if let doc = documents[path], doc.text == text {
-            dirtyPaths.remove(path)
+            if dirtyPaths.contains(path) { dirtyPaths.remove(path) }
         } else {
-            dirtyPaths.insert(path)
+            if !dirtyPaths.contains(path) { dirtyPaths.insert(path) }
         }
     }
 

@@ -513,5 +513,70 @@ struct ScanPerformanceTests {
             _ = try Parsers.readText(at: big.path, limit: 64)
         }
     }
+
+    /// Issue #35: keystrokes in Source mode after clean→dirty must not trigger
+    /// repeated `dirtyPaths` observation invalidations or invalidate any
+    /// whole-workspace analysis (`fleetHealth`, `divergences`, `mcpMatrixSummary`,
+    /// `hookMap`, `configurationAnalysis`, `knowledgeAnalysis`).
+    @Test func keystrokesDoNotInvalidateDirtyPathsOrWorkspaceAnalyses() throws {
+        let env = try TestEnvironment()
+        defer { env.teardown() }
+        try env.installAllAgents()
+        for i in 0..<10 {
+            try env.write(".claude/skills/skill-\(i)/SKILL.md", "---\nname: s\(i)\ndescription: fixture\n---\n")
+        }
+        let settings = env.path(".claude/settings.json")
+        let original = try String(contentsOfFile: settings, encoding: .utf8)
+        let store = env.makeStore()
+        let ctx = AnalysisContext(agentID: "claude-code", projectRoot: "", workingDirectory: "")
+
+        // Prime all caches once.
+        let cfg = store.configurationAnalysis(ctx)
+        _ = store.knowledgeAnalysis(ctx, configuration: cfg)
+        _ = store.fleetHealth(projectRoot: "")
+        _ = store.divergences(projectRoot: "")
+        _ = store.mcpMatrixSummary
+        _ = store.hookMap(projectRoot: "")
+
+        // Track `dirtyPaths` notifications across 1 clean→dirty keystroke, 49
+        // subsequent keystrokes, and 1 dirty→clean revert.
+        final class Counter: @unchecked Sendable { var value = 0 }
+        let dirtyInvalidations = Counter()
+        let analysisInvalidations = Counter()
+
+        // First keystroke: clean -> dirty (must notify dirtyPaths once, analyses zero).
+        withObservationTracking { _ = store.dirtyPaths.contains(settings) } onChange: { dirtyInvalidations.value += 1 }
+        withObservationTracking {
+            _ = store.fleetHealth(projectRoot: "")
+            _ = store.divergences(projectRoot: "")
+            _ = store.mcpMatrixSummary
+            _ = store.hookMap(projectRoot: "")
+            let c = store.configurationAnalysis(ctx)
+            _ = store.knowledgeAnalysis(ctx, configuration: c)
+        } onChange: { analysisInvalidations.value += 1 }
+        store.updateEdit(path: settings, text: original + " ")
+        #expect(dirtyInvalidations.value == 1)
+        #expect(analysisInvalidations.value == 0)
+
+        // Keystrokes 2..50 while already dirty: zero dirtyPaths or analysis notifications.
+        dirtyInvalidations.value = 0
+        withObservationTracking { _ = store.dirtyPaths.contains(settings) } onChange: { dirtyInvalidations.value += 1 }
+        withObservationTracking {
+            _ = store.fleetHealth(projectRoot: "")
+            _ = store.divergences(projectRoot: "")
+            _ = store.mcpMatrixSummary
+            _ = store.hookMap(projectRoot: "")
+        } onChange: { analysisInvalidations.value += 1 }
+        for step in 2...50 {
+            store.updateEdit(path: settings, text: original + String(repeating: " ", count: step))
+        }
+        #expect(dirtyInvalidations.value == 0)
+        #expect(analysisInvalidations.value == 0)
+
+        // Revert back to disk text: dirty -> clean notifies dirtyPaths once.
+        store.updateEdit(path: settings, text: original)
+        #expect(dirtyInvalidations.value == 1)
+        #expect(!store.dirtyPaths.contains(settings))
+    }
 }
 }

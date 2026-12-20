@@ -82,7 +82,7 @@ struct CodeEditor: NSViewRepresentable {
         context.coordinator.apply(self)
         guard let tv = context.coordinator.textView else { return }
         tv.isEditable = !readOnly
-        if tv.string != text && !context.coordinator.isEditing {
+        if !context.coordinator.isEditing && tv.string != text {
             let selected = tv.selectedRange()
             tv.string = text
             Highlighter.apply(to: tv.textStorage!, format: format)
