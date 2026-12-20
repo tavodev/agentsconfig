@@ -138,11 +138,25 @@ enum DocsCatalog {
                          bodyES: "Script que alimenta la barra de estado del agente. Debe imprimir por stdout; errores aquí se ven como status vacío.")
         default:
             if name.hasSuffix(".mdc") {
-                return .init(title: "Cursor rule",
-                             body: "Project rule for Cursor. Its frontmatter (description, globs, alwaysApply) decides when it is attached. Inventoried read-only here.",
-                             docsURL: URL(string: "https://cursor.com/docs/context/rules"),
-                             titleES: "Regla de Cursor",
-                             bodyES: "Regla de proyecto de Cursor. Su frontmatter (description, globs, alwaysApply) decide cuándo se adjunta. Aquí se inventaría en solo lectura.")
+                return .init(title: "Cursor / Grok Build rule (.mdc)",
+                             body: "Project rule for the Agents Window (.cursor/rules/*.mdc). Its frontmatter (description, globs, alwaysApply) decides when it is attached; plain .md files in .cursor/rules/ are read by the Grok Build Terminal UI for compatibility. Inventoried read-only here.",
+                             docsURL: URL(string: "https://docs.grok.com/build/agents-window/rules"),
+                             titleES: "Regla de Cursor / Grok Build (.mdc)",
+                             bodyES: "Regla de proyecto para Agents Window (.cursor/rules/*.mdc). Su frontmatter (description, globs, alwaysApply) decide cuándo se adjunta; los .md planos en .cursor/rules/ los lee la Terminal UI de Grok Build por compatibilidad. Aquí se inventaría en solo lectura.")
+            }
+            if path.contains("/.grok/hooks/") && name.hasSuffix(".json") {
+                return .init(title: "Grok Build Terminal UI hooks",
+                             body: "Lifecycle hooks for Grok Build Terminal UI (~/.grok/hooks/*.json and .grok/hooks/*.json), using PascalCase events (e.g. PreToolUse). Project hooks require workspace trust; Agents Window uses .cursor/hooks.json instead. Hook scripts are inspected, never executed. Inventoried read-only here.",
+                             docsURL: URL(string: "https://docs.grok.com/build/agents-window/hooks"),
+                             titleES: "Hooks de Grok Build Terminal UI",
+                             bodyES: "Hooks de ciclo de vida de Grok Build Terminal UI (~/.grok/hooks/*.json y .grok/hooks/*.json), con eventos en PascalCase (p. ej. PreToolUse). Los hooks de proyecto requieren confianza del workspace; Agents Window usa .cursor/hooks.json. Los scripts se inspeccionan, nunca se ejecutan. Aquí se inventaría en solo lectura.")
+            }
+            if (path.contains("/.grok/rules/") || path.contains("/.cursor/rules/")) && name.hasSuffix(".md") {
+                return .init(title: "Grok Build Terminal UI rule",
+                             body: "Markdown rule loaded by Grok Build Terminal UI (.grok/rules/*.md, and .cursor/rules/*.md for compatibility). The Agents Window only loads .mdc rules with frontmatter from .cursor/rules/. Inventoried read-only here.",
+                             docsURL: URL(string: "https://docs.grok.com/build/agents-window/rules"),
+                             titleES: "Regla de Grok Build Terminal UI",
+                             bodyES: "Regla Markdown cargada por Grok Build Terminal UI (.grok/rules/*.md, y .cursor/rules/*.md por compatibilidad). Agents Window solo carga reglas .mdc con frontmatter en .cursor/rules/. Aquí se inventaría en solo lectura.")
             }
             if name.hasSuffix(".instructions.md") {
                 return .init(title: "Copilot path-specific instructions",
@@ -275,25 +289,32 @@ enum DocsCatalog {
             bodyES: "Ubicación anterior a la migración. Si existe ~/.gemini/config/mcp_config.json, este archivo puede estar ignorado — verifica antes de editar."
         )),
         (".cursor/mcp.json", .init(
-            title: "Cursor MCP servers",
-            body: "MCP servers for Cursor (mcpServers). The user file applies to every workspace; a project's .cursor/mcp.json applies to that project. Inventoried read-only here.",
-            docsURL: URL(string: "https://cursor.com/docs/context/mcp"),
-            titleES: "Servidores MCP de Cursor",
-            bodyES: "Servidores MCP de Cursor (mcpServers). El archivo de usuario aplica a todos los workspaces; el .cursor/mcp.json de un proyecto aplica solo a ese proyecto. Aquí se inventaría en solo lectura."
+            title: "Cursor / Grok Build MCP servers",
+            body: "MCP servers (mcpServers) for the Agents Window (formerly Cursor); Grok Build Terminal UI also reads this file for compatibility alongside [mcp_servers] in config.toml. The user file applies to every workspace; a project's .cursor/mcp.json applies to that project. Inventoried read-only here.",
+            docsURL: URL(string: "https://docs.grok.com/build/agents-window/mcp"),
+            titleES: "Servidores MCP de Cursor / Grok Build",
+            bodyES: "Servidores MCP (mcpServers) para Agents Window (antes Cursor); Grok Build Terminal UI también lee este archivo por compatibilidad junto con [mcp_servers] en config.toml. El archivo de usuario aplica a todos los workspaces; .cursor/mcp.json en un proyecto aplica solo a ese proyecto. Aquí se inventaría en solo lectura."
         )),
         (".cursor/cli-config.json", .init(
-            title: "Cursor CLI configuration",
-            body: "Cursor CLI settings: permissions, editor mode, model and other CLI preferences. Inventoried read-only here.",
-            docsURL: URL(string: "https://cursor.com/docs/cli/reference/configuration"),
-            titleES: "Configuración de Cursor CLI",
-            bodyES: "Ajustes de Cursor CLI: permisos, modo de editor, modelo y otras preferencias del CLI. Aquí se inventaría en solo lectura."
+            title: "Legacy Cursor CLI configuration",
+            body: "Global JSON settings for older Cursor CLI versions (permissions, editor mode, model). Grok Build Terminal UI replaced this file with ~/.grok/config.toml (TOML). Inventoried read-only here.",
+            docsURL: URL(string: "https://docs.grok.com/build/settings/reference"),
+            titleES: "Configuración de Cursor CLI (legado)",
+            bodyES: "Ajustes globales en JSON de versiones anteriores de Cursor CLI (permisos, modo de editor, modelo). Grok Build Terminal UI sustituyó este archivo por ~/.grok/config.toml (TOML). Aquí se inventaría en solo lectura."
         )),
         (".cursor/hooks.json", .init(
-            title: "Cursor hooks",
-            body: "Commands Cursor runs on agent lifecycle events. Hook scripts are inspected, never executed. Inventoried read-only here.",
-            docsURL: URL(string: "https://cursor.com/docs/hooks"),
-            titleES: "Hooks de Cursor",
-            bodyES: "Comandos que Cursor ejecuta en eventos del ciclo de vida del agente. Los scripts se inspeccionan, nunca se ejecutan. Aquí se inventaría en solo lectura."
+            title: "Cursor / Grok Build Agents Window hooks",
+            body: "Lifecycle hooks (version: 1, camelCase events) for the Agents Window; Grok Build Terminal UI also reads this file for compatibility alongside .grok/hooks/*.json (PascalCase events). Hook scripts are inspected, never executed. Inventoried read-only here.",
+            docsURL: URL(string: "https://docs.grok.com/build/agents-window/hooks"),
+            titleES: "Hooks de Cursor / Grok Build (Agents Window)",
+            bodyES: "Hooks de ciclo de vida (version: 1, eventos camelCase) para Agents Window; Grok Build Terminal UI también lee este archivo por compatibilidad junto con .grok/hooks/*.json (eventos PascalCase). Los scripts se inspeccionan, nunca se ejecutan. Aquí se inventaría en solo lectura."
+        )),
+        (".grok/config.toml", .init(
+            title: "Grok Build Terminal UI configuration",
+            body: "TOML configuration for Grok Build Terminal UI (successor to Cursor CLI). ~/.grok/config.toml holds user defaults, models, permissions and [mcp_servers]; project .grok/config.toml is scoped to MCP servers, plugins and permission rules. Inventoried read-only here.",
+            docsURL: URL(string: "https://docs.grok.com/build/settings/reference"),
+            titleES: "Configuración de Grok Build Terminal UI",
+            bodyES: "Configuración TOML de Grok Build Terminal UI (sucesor de Cursor CLI). ~/.grok/config.toml guarda preferencias de usuario, modelos, permisos y [mcp_servers]; .grok/config.toml en proyecto se limita a servidores MCP, plugins y reglas de permisos. Aquí se inventaría en solo lectura."
         )),
         (".copilot/settings.json", .init(
             title: "Copilot CLI settings",
@@ -649,7 +670,8 @@ enum DocsCatalog {
     private static let antigravitySettingsURL = URL(string: "https://antigravity.google/docs/settings/#antigravity-cli")
     private static let antigravityMcpURL = URL(string: "https://antigravity.google/docs/mcp/")
     private static let mcpSpecURL = URL(string: "https://modelcontextprotocol.io/docs/develop/connect-local-servers")
-    private static let cursorMcpURL = URL(string: "https://cursor.com/docs/context/mcp")
+    private static let cursorMcpURL = URL(string: "https://docs.grok.com/build/agents-window/mcp")
+    private static let grokSettingsURL = URL(string: "https://docs.grok.com/build/settings/reference")
     private static let opencodeURL = URL(string: "https://opencode.ai/docs/config/")
     private static let geminiURL = URL(string: "https://geminicli.com/docs/reference/configuration/")
 
@@ -686,6 +708,7 @@ enum DocsCatalog {
         KeySource(suffix: ".gemini/config/mcp_config.json", curated: mcpFileKeys, url: { _ in antigravityMcpURL }),
         KeySource(suffix: ".agents/mcp_config.json", curated: mcpFileKeys, url: { _ in antigravityMcpURL }),
         KeySource(suffix: ".cursor/mcp.json", curated: mcpFileKeys, url: { _ in cursorMcpURL }),
+        KeySource(suffix: ".grok/config.toml", curated: mcpFileKeys, url: { _ in grokSettingsURL }),
         KeySource(suffix: "claude_desktop_config.json", curated: mcpFileKeys, url: { _ in mcpSpecURL }),
     ]
 

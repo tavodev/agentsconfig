@@ -29,12 +29,12 @@ appear in the comparator only (decision recorded on 2026-10-16, issue #23):
 
 | Client | Inspected MCP files | Why not a destination |
 | --- | --- | --- |
-| Cursor | `~/.cursor/mcp.json`, `.cursor/mcp.json` | Inventory only; remote transport and interpolation rules are not modelled. |
+| Cursor / Grok Build | `~/.cursor/mcp.json`, `.cursor/mcp.json`, `~/.grok/config.toml`, `.grok/config.toml` (`[mcp_servers]`) | Inventory only; Agents Window uses `.cursor/mcp.json`, Grok Build Terminal UI uses `.grok/config.toml` and reads `.cursor/mcp.json` for compatibility. Remote transport and interpolation rules are not modelled. |
 | Copilot CLI | `~/.copilot/mcp-config.json`, `.mcp.json`, `.github/mcp.json`, plugin `mcp.json` | Inventory only; IDE/cloud policies are not observed. |
 | Windsurf / Devin Desktop | `~/.config/devin/mcp_config.json`, `.devin/mcp_config.json`, `.devin/mcp_config.local.json`, and historical `~/.codeium/` locations | Inventory for Devin Local and older installs. Interpolation, team allowlists and effective session precedence have no mapping. |
 | Claude Desktop | `~/Library/Application Support/Claude/claude_desktop_config.json` | Remote connectors and extensions live in the app; the file needs an app restart and holds secrets in `env`. |
 
-Sources: [Cursor MCP](https://cursor.com/docs/context/mcp), [Copilot CLI configuration directory](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-config-dir-reference), [Devin Local MCP](https://docs.devin.ai/desktop/devin-local/customizations#mcp-servers), [Devin Desktop FAQ](https://docs.devin.ai/desktop/devin-desktop-faq), [Claude Desktop local servers](https://modelcontextprotocol.io/docs/develop/connect-local-servers).
+Sources: [Grok Build Agents Window MCP](https://docs.grok.com/build/agents-window/mcp), [Grok Build settings reference](https://docs.grok.com/build/settings/reference), [Copilot CLI configuration directory](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-config-dir-reference), [Devin Local MCP](https://docs.devin.ai/desktop/devin-local/customizations#mcp-servers), [Devin Desktop FAQ](https://docs.devin.ai/desktop/devin-desktop-faq), [Claude Desktop local servers](https://modelcontextprotocol.io/docs/develop/connect-local-servers).
 
 ## Static checks
 

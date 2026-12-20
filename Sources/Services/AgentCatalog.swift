@@ -82,15 +82,36 @@ enum AgentCatalog {
             .init(path: "~/.claude/skills", isDirectory: true, glob: "*/SKILL.md", role: .skills)]
         definitions[open].localSources += [.init(path: ".agents/skills", isDirectory: true, glob: "*/SKILL.md", role: .skills),
             .init(path: ".claude/skills", isDirectory: true, glob: "*/SKILL.md", role: .skills), file("tui.json", .settings)]
-        definitions.append(AgentDefinition(id: "cursor", name: "Cursor", symbol: "cursorarrow", color: .gray,
-            detectionPaths: ["~/.cursor"], sources: [file("~/.cursor/mcp.json", .mcp, readOnly: true),
-                file("~/.cursor/cli-config.json", .settings, readOnly: true),
+        // Cursor transitioned to Grok Build: Agents Window keeps `.cursor/`
+        // (mcp.json, hooks.json, rules/*.mdc, skills, agents), while the
+        // Terminal UI moved from `~/.cursor/cli-config.json` to `~/.grok/`
+        // (`config.toml`, `hooks/*.json`, `rules/*.md`, `skills/`) and still
+        // reads `.cursor/` files for compatibility.
+        definitions.append(AgentDefinition(id: "cursor", name: "Cursor / Grok Build", symbol: "cursorarrow", color: .gray,
+            detectionPaths: ["~/.cursor", "~/.grok"], sources: [
+                file("~/.cursor/mcp.json", .mcp, readOnly: true),
+                .init(path: "~/.cursor/cli-config.json", format: .json, role: .settings, readOnly: true,
+                      note: "Legacy Cursor CLI settings (Grok Build Terminal UI uses ~/.grok/config.toml)"),
                 tree("~/.cursor/skills", "SKILL.md", .skills, readOnly: true),
-                tree("~/.cursor/agents", "*.md", .agents, readOnly: true), file("~/.cursor/hooks.json", .hooks, readOnly: true)],
-            localSources: [file(".cursor/mcp.json", .mcp, readOnly: true), tree(".cursor/rules", "*.mdc", .instructions, readOnly: true),
-                tree(".cursor/skills", "SKILL.md", .skills, readOnly: true), tree(".cursor/agents", "*.md", .agents, readOnly: true),
-                file(".cursor/hooks.json", .hooks, readOnly: true), file("AGENTS.md", .instructions, readOnly: true)],
-            notes: "Read-only inventory. Dashboard/team rules, runtime interpolation and session activation are not observed."))
+                tree("~/.cursor/agents", "*.md", .agents, readOnly: true),
+                file("~/.cursor/hooks.json", .hooks, readOnly: true),
+                file("~/.grok/config.toml", .settings, readOnly: true),
+                .init(path: "~/.grok/hooks", isDirectory: true, glob: "*.json", role: .hooks, readOnly: true),
+                tree("~/.grok/rules", "*.md", .instructions, readOnly: true),
+                tree("~/.grok/skills", "SKILL.md", .skills, readOnly: true)],
+            localSources: [
+                file(".cursor/mcp.json", .mcp, readOnly: true),
+                tree(".cursor/rules", "*.mdc", .instructions, readOnly: true),
+                tree(".cursor/rules", "*.md", .instructions, readOnly: true),
+                tree(".cursor/skills", "SKILL.md", .skills, readOnly: true),
+                tree(".cursor/agents", "*.md", .agents, readOnly: true),
+                file(".cursor/hooks.json", .hooks, readOnly: true),
+                file(".grok/config.toml", .settings, readOnly: true),
+                .init(path: ".grok/hooks", isDirectory: true, glob: "*.json", role: .hooks, readOnly: true),
+                tree(".grok/rules", "*.md", .instructions, readOnly: true),
+                tree(".grok/skills", "SKILL.md", .skills, readOnly: true),
+                file("AGENTS.md", .instructions, readOnly: true)],
+            notes: "Read-only inventory for Cursor / Grok Build (Agents Window uses .cursor/; Terminal UI uses .grok/ and reads .cursor/ for compatibility). Dashboard/team rules, runtime interpolation and session activation are not observed."))
         definitions.append(AgentDefinition(id: "copilot-cli", name: "Copilot CLI", symbol: "chevron.left.forwardslash.chevron.right", color: .indigo,
             detectionPaths: ["~/.copilot"], sources: [.init(path: "~/.copilot/settings.json", format: .jsonc, role: .settings, readOnly: true),
                 .init(path: "~/.copilot/config.json", role: .state, volatile: true, excludeFromHistory: true, readOnly: true),

@@ -118,9 +118,62 @@ struct CatalogCoverageTests {
         }
     }
 
+    /// Issue #37: Cursor transitioned to Grok Build (Agents Window keeps `.cursor/`,
+    /// Terminal UI uses `.grok/` and reads `.cursor/` for compatibility). Both
+    /// layouts are inventoried read-only with distinct docs.
+    @Test func cursorAndGrokBuildSourcesAreInventoriedReadOnly() throws {
+        let env = try TestEnvironment(); defer { env.teardown() }
+        try env.write(".grok/config.toml", """
+        [mcp_servers.grok-user]
+        command = "fixture"
+        """)
+        let userHook = try env.write(".grok/hooks/personal.json",
+                                     #"{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"echo fixture"}]}]}}"#)
+        try env.write(".grok/rules/global.md", "# Global rule")
+        let userSkill = try env.write(".grok/skills/demo/SKILL.md", "---\nname: demo\ndescription: fixture\n---\n")
+        try env.write(".cursor/cli-config.json", #"{"version":1}"#)
+
+        let project = try env.makeProjectRoot(); defer { try? FileManager.default.removeItem(at: project) }
+        try env.write(root: project, ".grok/config.toml", """
+        [mcp_servers.grok-project]
+        command = "fixture"
+        """)
+        let projectHook = try env.write(root: project, ".grok/hooks/project.json",
+                                        #"{"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"echo fixture"}]}]}}"#)
+        try env.write(root: project, ".grok/rules/style.md", "# Grok project rule")
+        let projectSkill = try env.write(root: project, ".grok/skills/local/SKILL.md", "---\nname: local\ndescription: fixture\n---\n")
+        try env.write(root: project, ".cursor/rules/compat.md", "# Compat rule")
+
+        let store = env.makeStore(); store.addProject(path: project.path)
+        let cursor = try #require(store.agents.first { $0.id == "cursor" })
+        #expect(cursor.files.filter { $0.exists }.allSatisfy { $0.readOnly })
+        #expect(store.mcpTargetFiles(for: "cursor").isEmpty)
+        #expect(store.mcpEntries(for: "grok-user").first?.agentID == "cursor")
+        #expect(store.mcpEntries(for: "grok-project").first?.agentID == "cursor::\(project.path)")
+
+        let hooks = store.hookMap(projectRoot: project.path)
+        #expect(hooks.contains { $0.sourcePath == userHook.path && $0.event == "PreToolUse" })
+        #expect(hooks.contains { $0.sourcePath == projectHook.path && $0.event == "UserPromptSubmit" })
+
+        #expect(SkillGrouping.origin(path: userSkill.path, readOnly: true) == .personal)
+        #expect(SkillGrouping.origin(path: projectSkill.path, readOnly: true, projectRoot: project.path) == .project)
+
+        let existing = store.agents.flatMap(\.files).filter(\.exists)
+        for suffix in ["/.grok/config.toml", "/.grok/hooks/personal.json", "/.grok/rules/global.md",
+                       "/.grok/skills/demo/SKILL.md", "/.cursor/cli-config.json",
+                       "/.grok/hooks/project.json", "/.grok/rules/style.md",
+                       "/.grok/skills/local/SKILL.md", "/.cursor/rules/compat.md"] {
+            #expect(existing.contains { $0.path.hasSuffix(suffix) && $0.readOnly }, "missing \(suffix)")
+        }
+    }
+
     @Test func inventoryAgentsHaveFileDocs() throws {
         let env = try TestEnvironment(); defer { env.teardown() }
-        for rel in [".cursor/mcp.json", ".cursor/cli-config.json", ".cursor/hooks.json", ".copilot/settings.json",
+        for rel in [".cursor/mcp.json", ".cursor/cli-config.json", ".cursor/hooks.json",
+                    ".grok/config.toml", ".grok/hooks/personal.json", ".grok/rules/global.md",
+                    "repo/.grok/config.toml", "repo/.grok/hooks/project.json", "repo/.grok/rules/style.md",
+                    "repo/.cursor/rules/compat.md",
+                    ".copilot/settings.json",
                     ".copilot/mcp-config.json", ".copilot/copilot-instructions.md", "repo/.github/copilot-instructions.md",
                     "repo/.cursor/rules/a.mdc", "repo/.github/instructions/a.instructions.md",
                     ".codeium/windsurf/memories/global_rules.md", ".config/devin/mcp_config.json", ".codeium/mcp_config.json",
@@ -131,6 +184,13 @@ struct CatalogCoverageTests {
             #expect(doc.docsURL != nil, "missing official link for \(rel)")
             #expect(doc.titleES != nil && doc.bodyES != nil)
         }
+        for rel in [".cursor/mcp.json", ".cursor/cli-config.json", ".cursor/hooks.json",
+                    "repo/.cursor/rules/a.mdc", ".grok/config.toml", ".grok/hooks/personal.json", ".grok/rules/global.md"] {
+            let doc = try #require(DocsCatalog.fileDoc(for: env.path(rel)))
+            #expect(doc.docsURL?.host == "docs.grok.com", "expected Grok Build docs URL for \(rel)")
+        }
+        let legacyCli = try #require(DocsCatalog.fileDoc(for: env.path(".cursor/cli-config.json")))
+        #expect(legacyCli.body.contains("~/.grok/config.toml"))
     }
 
     @Test func customRootsChangeInspectionWithoutReadingHostEnvironment() throws {

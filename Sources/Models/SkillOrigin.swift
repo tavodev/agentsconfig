@@ -39,7 +39,7 @@ enum SkillGrouping {
     static let personalMarkers = [
         "/.agents/skills/", "/.claude/skills/", "/.codex/skills/",
         "/.gemini/skills/", "/.opencode/skills/",
-        "/.cursor/skills/", "/.copilot/skills/",
+        "/.cursor/skills/", "/.grok/skills/", "/.copilot/skills/",
     ]
 
     static func isPlugin(path: String) -> Bool {
