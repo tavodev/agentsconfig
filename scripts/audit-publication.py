@@ -26,10 +26,12 @@ PATTERNS = {
 }
 COMPILED = {name: re.compile(pattern) for name, pattern in PATTERNS.items()}
 
-# Exact synthetic fixture reviewed on 2026-10-04. Do not ignore arbitrary
+# Exact synthetic fixtures reviewed before publication. Do not ignore arbitrary
 # FAKE-prefixed values, test directories or an entire historical blob.
 REVIEWED_FIXTURES = {
     ("Tests/LinterTests.swift", "model-api-key", b"sk-ant-api03-" + b"FAKE" * 6),
+    # Header-only PEM marker tested by SecretsTests.openCodeTlsPrivateKeysAreMasked (no key material).
+    ("Tests/SecretsTests.swift", "private-key", b"-----BEGIN " + b"PRIVATE KEY-----"),
 }
 
 
