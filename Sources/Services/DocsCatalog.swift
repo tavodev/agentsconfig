@@ -11,9 +11,17 @@ enum DocsCatalog {
         let docsURL: URL?
         var titleES: String? = nil
         var bodyES: String? = nil
+        /// Concise 2–5 word purpose shown under each file tab in the agent strip.
+        var shortPurpose: String? = nil
+        var shortPurposeES: String? = nil
 
         @MainActor var localizedTitle: String { Loc.shared.lang == .es ? (titleES ?? title) : title }
         @MainActor var localizedBody: String { Loc.shared.lang == .es ? (bodyES ?? body) : body }
+        @MainActor var localizedShortPurpose: String {
+            Loc.shared.lang == .es
+                ? (shortPurposeES ?? titleES ?? shortPurpose ?? title)
+                : (shortPurpose ?? title)
+        }
     }
 
     struct KeyDoc {
@@ -67,6 +75,29 @@ enum DocsCatalog {
 
     // MARK: - File docs
 
+    /// Concise purpose description shown under a file pill in the agent strip.
+    @MainActor static func briefPurpose(for file: TrackedFile) -> String {
+        if let doc = fileDoc(for: file.path) {
+            return doc.localizedShortPurpose
+        }
+        return L(defaultRolePurpose(file.role))
+    }
+
+    private static func defaultRolePurpose(_ role: TrackedRole) -> String {
+        switch role {
+        case .settings: return "Agent settings"
+        case .instructions: return "Agent instructions"
+        case .mcp: return "MCP servers"
+        case .hooks: return "Lifecycle hooks"
+        case .permissions: return "Permission rules"
+        case .skills: return "Reusable skill"
+        case .agents: return "Custom sub-agent"
+        case .plugins: return "Plugin configuration"
+        case .state: return "Runtime state"
+        case .other: return "Configuration file"
+        }
+    }
+
     static func fileDoc(for path: String) -> FileDoc? {
         if let equivalent = OrcaIntegration.equivalentPath(for: path) { return fileDoc(for: equivalent) }
         let home = AppPaths.home
@@ -79,7 +110,9 @@ enum DocsCatalog {
                 body: "Large file maintained by Claude Code holding global state: known projects, history, account metadata and —inside the mcpServers key— user-level MCP servers.\n\nIt changes constantly: watched live but without history.",
                 docsURL: URL(string: "https://code.claude.com/docs/en/settings"),
                 titleES: "Estado global de Claude Code",
-                bodyES: "Archivo grande mantenido por Claude Code con estado global: proyectos conocidos, historial, metadatos de cuenta y —dentro de la clave mcpServers— los servidores MCP a nivel usuario.\n\nCambia constantemente: se vigila en vivo pero sin historial."
+                bodyES: "Archivo grande mantenido por Claude Code con estado global: proyectos conocidos, historial, metadatos de cuenta y —dentro de la clave mcpServers— los servidores MCP a nivel usuario.\n\nCambia constantemente: se vigila en vivo pero sin historial.",
+                shortPurpose: "Global state & user MCP",
+                shortPurposeES: "Estado global y MCP"
             )
         case "\(home)/Library/Application Support/Antigravity/User/settings.json":
             return .init(
@@ -87,7 +120,9 @@ enum DocsCatalog {
                 body: "IDE interface preferences (VS Code style): theme, font, editor behavior.",
                 docsURL: nil,
                 titleES: "Ajustes del IDE Antigravity",
-                bodyES: "Preferencias de la interfaz del IDE (estilo VS Code): tema, fuente, comportamiento del editor."
+                bodyES: "Preferencias de la interfaz del IDE (estilo VS Code): tema, fuente, comportamiento del editor.",
+                shortPurpose: "IDE preferences",
+                shortPurposeES: "Preferencias del IDE"
             )
         default:
             break
@@ -103,12 +138,33 @@ enum DocsCatalog {
         case "CLAUDE.md":
             return instructionDoc(path: path, product: "Claude", userPath: ".claude/CLAUDE.md",
                                   url: "https://code.claude.com/docs/en/memory")
+        case "CLAUDE.local.md":
+            return .init(title: "Claude personal project instructions",
+                         body: "Personal instructions for this project, layered on top of CLAUDE.md and typically kept out of version control.",
+                         docsURL: URL(string: "https://code.claude.com/docs/en/memory"),
+                         titleES: "Instrucciones personales de Claude",
+                         bodyES: "Instrucciones personales para este proyecto que se suman a CLAUDE.md y normalmente quedan fuera del control de versiones.",
+                         shortPurpose: "Personal project rules",
+                         shortPurposeES: "Instrucciones personales")
         case "AGENTS.md":
+            let isUser = ConfigFileContext.isUserFile(path, relativePath: ".codex/AGENTS.md")
+                || ConfigFileContext.isUserFile(path, relativePath: ".gemini/AGENTS.md")
+                || ConfigFileContext.isUserFile(path, relativePath: ".config/opencode/AGENTS.md")
             return .init(title: "Agent instructions",
                          body: "Conventions read by compatible agents (Codex, OpenCode, Devin…) when working. The cross-agent equivalent of CLAUDE.md.",
                          docsURL: URL(string: "https://developers.openai.com/codex/guides/agents-md"),
                          titleES: "Instrucciones para agentes",
-                         bodyES: "Convenciones leídas por agentes compatibles (Codex, OpenCode, Devin…) al trabajar. Es el equivalente de CLAUDE.md pero cross-agente.")
+                         bodyES: "Convenciones leídas por agentes compatibles (Codex, OpenCode, Devin…) al trabajar. Es el equivalente de CLAUDE.md pero cross-agente.",
+                         shortPurpose: isUser ? "Global instructions" : "Project instructions",
+                         shortPurposeES: isUser ? "Instrucciones globales" : "Instrucciones del proyecto")
+        case "AGENTS.override.md":
+            return .init(title: "Agent instruction overrides",
+                         body: "Higher-priority instructions that supersede AGENTS.md in the same directory when Codex loads agent context.",
+                         docsURL: URL(string: "https://developers.openai.com/codex/guides/agents-md"),
+                         titleES: "Instrucciones prioritarias",
+                         bodyES: "Instrucciones de mayor prioridad que prevalecen sobre AGENTS.md en el mismo directorio cuando Codex carga el contexto.",
+                         shortPurpose: "Override instructions",
+                         shortPurposeES: "Instrucciones prioritarias")
         case "GEMINI.md":
             return instructionDoc(path: path, product: "Gemini", userPath: ".gemini/GEMINI.md",
                                   url: "https://geminicli.com/docs/cli/gemini-md/")
@@ -117,60 +173,191 @@ enum DocsCatalog {
                          body: "A skill packages instructions + resources the agent invokes when its name/trigger matches. The YAML frontmatter defines when it applies.",
                          docsURL: nil,
                          titleES: "Skill de agente",
-                         bodyES: "Una skill empaqueta instrucciones + recursos que el agente invoca cuando el nombre/disparador coincide. El frontmatter YAML define cuándo aplica.")
+                         bodyES: "Una skill empaqueta instrucciones + recursos que el agente invoca cuando el nombre/disparador coincide. El frontmatter YAML define cuándo aplica.",
+                         shortPurpose: "Reusable skill",
+                         shortPurposeES: "Skill reutilizable")
         case "auth.json", "credentials.json", ".credentials.json":
             return .init(title: "Credentials",
                          body: "Agent authentication tokens. Read-only here — edit only through the agent itself (login/logout). Values are shown masked.",
                          docsURL: nil,
                          titleES: "Credenciales",
-                         bodyES: "Tokens de autenticación del agente. Solo lectura aquí — edítalo solo a través del agente (login/logout). Los valores se muestran enmascarados.")
+                         bodyES: "Tokens de autenticación del agente. Solo lectura aquí — edítalo solo a través del agente (login/logout). Los valores se muestran enmascarados.",
+                         shortPurpose: "Session credentials",
+                         shortPurposeES: "Credenciales de sesión")
         case "installed_plugins.json":
             return .init(title: "Installed plugins",
                          body: "Registry of plugins installed by the agent's manager. Normally agent-maintained; edit only to force a specific plugin.",
                          docsURL: URL(string: "https://code.claude.com/docs/en/plugins"),
                          titleES: "Plugins instalados",
-                         bodyES: "Registro de plugins instalados por el gestor del agente. Normalmente lo mantiene el agente; edítalo solo si sabes qué plugin quieres forzar.")
+                         bodyES: "Registro de plugins instalados por el gestor del agente. Normalmente lo mantiene el agente; edítalo solo si sabes qué plugin quieres forzar.",
+                         shortPurpose: "Installed plugin registry",
+                         shortPurposeES: "Plugins instalados")
         case "statusline.sh":
             return .init(title: "Status line",
                          body: "Script feeding the agent's status bar. It must print to stdout; errors here surface as an empty status.",
                          docsURL: URL(string: "https://code.claude.com/docs/en/statusline"),
                          titleES: "Status line",
-                         bodyES: "Script que alimenta la barra de estado del agente. Debe imprimir por stdout; errores aquí se ven como status vacío.")
+                         bodyES: "Script que alimenta la barra de estado del agente. Debe imprimir por stdout; errores aquí se ven como status vacío.",
+                         shortPurpose: "Status bar script",
+                         shortPurposeES: "Script de barra de estado")
+        case "gemini-extension.json":
+            return .init(title: "Gemini CLI extension manifest",
+                         body: "Metadata and capabilities declared by an installed Gemini CLI extension. Inventoried read-only here.",
+                         docsURL: URL(string: "https://geminicli.com/docs/extensions/"),
+                         titleES: "Manifiesto de extensión de Gemini CLI",
+                         bodyES: "Metadatos y capacidades declarados por una extensión instalada de Gemini CLI. Aquí se inventaría en solo lectura.",
+                         shortPurpose: "Extension manifest",
+                         shortPurposeES: "Manifiesto de extensión")
         default:
             if name.hasSuffix(".mdc") {
                 return .init(title: "Cursor / Grok Build rule (.mdc)",
                              body: "Project rule for the Agents Window (.cursor/rules/*.mdc). Its frontmatter (description, globs, alwaysApply) decides when it is attached; plain .md files in .cursor/rules/ are read by the Grok Build Terminal UI for compatibility. Inventoried read-only here.",
                              docsURL: URL(string: "https://docs.grok.com/build/agents-window/rules"),
                              titleES: "Regla de Cursor / Grok Build (.mdc)",
-                             bodyES: "Regla de proyecto para Agents Window (.cursor/rules/*.mdc). Su frontmatter (description, globs, alwaysApply) decide cuándo se adjunta; los .md planos en .cursor/rules/ los lee la Terminal UI de Grok Build por compatibilidad. Aquí se inventaría en solo lectura.")
+                             bodyES: "Regla de proyecto para Agents Window (.cursor/rules/*.mdc). Su frontmatter (description, globs, alwaysApply) decide cuándo se adjunta; los .md planos en .cursor/rules/ los lee la Terminal UI de Grok Build por compatibilidad. Aquí se inventaría en solo lectura.",
+                             shortPurpose: "Scoped agent rule",
+                             shortPurposeES: "Regla de instrucciones")
             }
             if path.contains("/.grok/hooks/") && name.hasSuffix(".json") {
                 return .init(title: "Grok Build Terminal UI hooks",
                              body: "Lifecycle hooks for Grok Build Terminal UI (~/.grok/hooks/*.json and .grok/hooks/*.json), using PascalCase events (e.g. PreToolUse). Project hooks require workspace trust; Agents Window uses .cursor/hooks.json instead. Hook scripts are inspected, never executed. Inventoried read-only here.",
                              docsURL: URL(string: "https://docs.grok.com/build/agents-window/hooks"),
                              titleES: "Hooks de Grok Build Terminal UI",
-                             bodyES: "Hooks de ciclo de vida de Grok Build Terminal UI (~/.grok/hooks/*.json y .grok/hooks/*.json), con eventos en PascalCase (p. ej. PreToolUse). Los hooks de proyecto requieren confianza del workspace; Agents Window usa .cursor/hooks.json. Los scripts se inspeccionan, nunca se ejecutan. Aquí se inventaría en solo lectura.")
+                             bodyES: "Hooks de ciclo de vida de Grok Build Terminal UI (~/.grok/hooks/*.json y .grok/hooks/*.json), con eventos en PascalCase (p. ej. PreToolUse). Los hooks de proyecto requieren confianza del workspace; Agents Window usa .cursor/hooks.json. Los scripts se inspeccionan, nunca se ejecutan. Aquí se inventaría en solo lectura.",
+                             shortPurpose: "Lifecycle event scripts",
+                             shortPurposeES: "Scripts de ciclo de vida")
             }
             if (path.contains("/.grok/rules/") || path.contains("/.cursor/rules/")) && name.hasSuffix(".md") {
                 return .init(title: "Grok Build Terminal UI rule",
                              body: "Markdown rule loaded by Grok Build Terminal UI (.grok/rules/*.md, and .cursor/rules/*.md for compatibility). The Agents Window only loads .mdc rules with frontmatter from .cursor/rules/. Inventoried read-only here.",
                              docsURL: URL(string: "https://docs.grok.com/build/agents-window/rules"),
                              titleES: "Regla de Grok Build Terminal UI",
-                             bodyES: "Regla Markdown cargada por Grok Build Terminal UI (.grok/rules/*.md, y .cursor/rules/*.md por compatibilidad). Agents Window solo carga reglas .mdc con frontmatter en .cursor/rules/. Aquí se inventaría en solo lectura.")
+                             bodyES: "Regla Markdown cargada por Grok Build Terminal UI (.grok/rules/*.md, y .cursor/rules/*.md por compatibilidad). Agents Window solo carga reglas .mdc con frontmatter en .cursor/rules/. Aquí se inventaría en solo lectura.",
+                             shortPurpose: "Markdown agent rule",
+                             shortPurposeES: "Regla de instrucciones")
             }
             if name.hasSuffix(".instructions.md") {
                 return .init(title: "Copilot path-specific instructions",
                              body: "Instructions GitHub Copilot applies to files matching the applyTo glob in the frontmatter. Inventoried read-only here.",
                              docsURL: URL(string: "https://docs.github.com/en/copilot/how-tos/configure-custom-instructions/add-repository-instructions"),
                              titleES: "Instrucciones de Copilot por ruta",
-                             bodyES: "Instrucciones que GitHub Copilot aplica a los archivos que coinciden con el glob applyTo del frontmatter. Aquí se inventaría en solo lectura.")
+                             bodyES: "Instrucciones que GitHub Copilot aplica a los archivos que coinciden con el glob applyTo del frontmatter. Aquí se inventaría en solo lectura.",
+                             shortPurpose: "Path-scoped instructions",
+                             shortPurposeES: "Instrucciones por ruta")
+            }
+            if name.hasSuffix(".agent.md") {
+                return .init(title: "Custom agent definition",
+                             body: "Markdown definition of a custom sub-agent (persona, tools and instructions).",
+                             docsURL: nil,
+                             titleES: "Definición de subagente",
+                             bodyES: "Definición en Markdown de un subagente personalizado (rol, herramientas e instrucciones).",
+                             shortPurpose: "Custom sub-agent",
+                             shortPurposeES: "Subagente personalizado")
             }
             if name.hasSuffix(".rules") {
                 return .init(title: "Permission rules",
                              body: "Lists of allowed/denied command prefixes (the agent's own DSL). Consulted before running shell commands.",
                              docsURL: nil,
                              titleES: "Reglas de permisos",
-                             bodyES: "Listas de prefijos de comandos permitidos/denegados (DSL propio del agente). El agente las consulta antes de ejecutar shell commands.")
+                             bodyES: "Listas de prefijos de comandos permitidos/denegados (DSL propio del agente). El agente las consulta antes de ejecutar shell commands.",
+                             shortPurpose: "Allowed/denied commands",
+                             shortPurposeES: "Comandos permitidos/denegados")
+            }
+            if path.contains("/.codex/") && name.hasSuffix(".config.toml") {
+                return .init(title: "Codex named profile",
+                             body: "Alternative Codex configuration profile that can be selected per session without changing config.toml.",
+                             docsURL: URL(string: "https://developers.openai.com/codex/config-reference"),
+                             titleES: "Perfil de Codex",
+                             bodyES: "Perfil alternativo de configuración de Codex que puede seleccionarse por sesión sin modificar config.toml.",
+                             shortPurpose: "Named config profile",
+                             shortPurposeES: "Perfil de configuración")
+            }
+            if path.contains("/.codex/") && name.hasPrefix("activity-") && name.hasSuffix(".jsonl") {
+                return .init(title: "Codex project activity log",
+                             body: "Append-only JSONL log written by Codex during sessions. Read-only and excluded from history.",
+                             docsURL: nil,
+                             titleES: "Registro de actividad de Codex",
+                             bodyES: "Registro JSONL escrito por Codex durante las sesiones. Solo lectura y excluido del historial.",
+                             shortPurpose: "Activity log",
+                             shortPurposeES: "Registro de actividad")
+            }
+            if path.contains("/.claude/hooks/") || path.contains("/.codex/hooks/") {
+                return .init(title: "Hook script",
+                             body: "Script triggered by agent lifecycle hooks. Inspected here, never executed by AgentsConfig.",
+                             docsURL: nil,
+                             titleES: "Script de hook",
+                             bodyES: "Script ejecutado por los hooks del ciclo de vida del agente. Aquí se inspecciona, nunca se ejecuta.",
+                             shortPurpose: "Lifecycle hook script",
+                             shortPurposeES: "Script de hook")
+            }
+            if path.contains("/.claude/commands/") || path.contains("/.gemini/commands/") || path.contains("/.opencode/commands/") {
+                return .init(title: "Custom slash command",
+                             body: "Reusable prompt or command template invoked as a slash command inside the agent.",
+                             docsURL: nil,
+                             titleES: "Comando personalizado",
+                             bodyES: "Plantilla reutilizable que se invoca como comando slash dentro del agente.",
+                             shortPurpose: "Custom slash command",
+                             shortPurposeES: "Comando personalizado")
+            }
+            if path.contains("/.codex/prompts/") {
+                return .init(title: "Codex prompt template",
+                             body: "Reusable prompt template stored in ~/.codex/prompts/ for quick invocation.",
+                             docsURL: nil,
+                             titleES: "Plantilla de prompt",
+                             bodyES: "Plantilla de prompt reutilizable guardada en ~/.codex/prompts/ para invocarla rápidamente.",
+                             shortPurpose: "Prompt template",
+                             shortPurposeES: "Plantilla de prompt")
+            }
+            if path.contains("/.gemini/policies/") || path.contains("/GeminiCli/policies/") {
+                return .init(title: "Gemini CLI policy",
+                             body: "TOML policy controlling which tools and actions Gemini CLI allows, prompts for, or blocks.",
+                             docsURL: URL(string: "https://geminicli.com/docs/reference/configuration/"),
+                             titleES: "Política de Gemini CLI",
+                             bodyES: "Política en TOML que controla qué herramientas y acciones permite, pregunta o bloquea Gemini CLI.",
+                             shortPurpose: "Tool permission policy",
+                             shortPurposeES: "Política de permisos")
+            }
+            if path.contains("/.claude/agents/") || path.contains("/.codex/agents/")
+                || path.contains("/.gemini/agents/") || path.contains("/.opencode/agents/")
+                || path.contains("/.cursor/agents/") {
+                return .init(title: "Custom sub-agent",
+                             body: "Definition of a specialized sub-agent (instructions, model and tools) the main agent can delegate tasks to.",
+                             docsURL: nil,
+                             titleES: "Subagente personalizado",
+                             bodyES: "Definición de un subagente especializado (instrucciones, modelo y herramientas) al que el agente principal puede delegar tareas.",
+                             shortPurpose: "Custom sub-agent",
+                             shortPurposeES: "Subagente personalizado")
+            }
+            if path.contains("/.claude/rules/") || path.contains("/.gemini/config/rules/")
+                || path.contains("/.agents/rules/") || path.contains("/.agent/rules/")
+                || path.contains("/.devin/rules/") || path.contains("/.windsurf/rules/") {
+                return .init(title: "Modular instruction rule",
+                             body: "Focused rule file loaded alongside main agent instructions.",
+                             docsURL: nil,
+                             titleES: "Regla de instrucciones",
+                             bodyES: "Archivo de reglas modular que se carga junto con las instrucciones principales del agente.",
+                             shortPurpose: "Instruction rule",
+                             shortPurposeES: "Regla de instrucciones")
+            }
+            if path.contains("/.gemini/config/workflows/") || path.contains("/.agents/workflows/")
+                || path.contains("/.agent/workflows/") || path.contains("/.devin/workflows/")
+                || path.contains("/.windsurf/workflows/") || path.contains("/.codeium/windsurf/global_workflows/") {
+                return .init(title: "Agent workflow",
+                             body: "Step-by-step reusable procedure the agent follows when invoked.",
+                             docsURL: nil,
+                             titleES: "Flujo de trabajo",
+                             bodyES: "Procedimiento reutilizable paso a paso que el agente sigue al invocarlo.",
+                             shortPurpose: "Reusable workflow",
+                             shortPurposeES: "Flujo de trabajo")
+            }
+            if path.contains("/ClaudeCode/managed-settings.d/") && name.hasSuffix(".json") {
+                return .init(title: "Managed settings drop-in",
+                             body: "System-managed Claude Code settings fragment applied by an administrator. Read-only here.",
+                             docsURL: URL(string: "https://code.claude.com/docs/en/settings"),
+                             titleES: "Ajustes gestionados (fragmento)",
+                             bodyES: "Fragmento de ajustes gestionados de Claude Code aplicado por un administrador. Solo lectura aquí.",
+                             shortPurpose: "Managed system settings",
+                             shortPurposeES: "Ajustes gestionados")
             }
             return nil
         }
@@ -182,13 +369,17 @@ enum DocsCatalog {
                          body: "User-level instructions shared across projects. Project instructions can contribute additional context; actual loading depends on the client and session.",
                          docsURL: URL(string: url),
                          titleES: "Instrucciones globales de " + product,
-                         bodyES: "Instrucciones de usuario compartidas entre proyectos. Las instrucciones del proyecto pueden aportar contexto adicional; la carga real depende del cliente y de la sesión.")
+                         bodyES: "Instrucciones de usuario compartidas entre proyectos. Las instrucciones del proyecto pueden aportar contexto adicional; la carga real depende del cliente y de la sesión.",
+                         shortPurpose: "Global instructions",
+                         shortPurposeES: "Instrucciones globales")
         }
         return .init(title: product + " project instructions",
                      body: "Instructions for this project or folder. Their scope depends on directory hierarchy and the client's discovery rules; finding this file does not confirm that a session loaded it.",
                      docsURL: URL(string: url),
                      titleES: "Instrucciones de proyecto de " + product,
-                     bodyES: "Instrucciones para este proyecto o carpeta. Su alcance depende de la jerarquía de directorios y de las reglas del cliente; encontrar este archivo no confirma que una sesión lo haya cargado.")
+                     bodyES: "Instrucciones para este proyecto o carpeta. Su alcance depende de la jerarquía de directorios y de las reglas del cliente; encontrar este archivo no confirma que una sesión lo haya cargado.",
+                     shortPurpose: "Project instructions",
+                     shortPurposeES: "Instrucciones del proyecto")
     }
 
     /// (relative suffix, doc) pairs — matched against the end of an absolute
@@ -200,7 +391,9 @@ enum DocsCatalog {
         body: "JSON with comments for Devin Local settings such as permissions, config imports and hooks. Project-local overrides are stored in .devin/config.local.json.",
         docsURL: URL(string: "https://docs.devin.ai/cli/reference/configuration/config-file"),
         titleES: "Ajustes de Devin Local",
-        bodyES: "JSON con comentarios para ajustes de Devin Local como permisos, importación de configuraciones y hooks. Las preferencias locales del proyecto se guardan en .devin/config.local.json."
+        bodyES: "JSON con comentarios para ajustes de Devin Local como permisos, importación de configuraciones y hooks. Las preferencias locales del proyecto se guardan en .devin/config.local.json.",
+        shortPurpose: "Permissions, imports & hooks",
+        shortPurposeES: "Permisos, imports y hooks"
     )
 
     private static let pathSuffixDocs: [(String, FileDoc)] = [
@@ -209,196 +402,351 @@ enum DocsCatalog {
             body: "Configuration applied to Claude Code sessions: default model, tool permissions, hooks, enabled plugins and environment variables.\n\nPrecedence: managed > CLI > local > project > user. Lists and certain keys have specific merge rules.",
             docsURL: URL(string: "https://code.claude.com/docs/en/settings"),
             titleES: "Ajustes de Claude Code",
-            bodyES: "Configuración aplicada a las sesiones de Claude Code: modelo por defecto, permisos de herramientas, hooks, plugins activados y variables de entorno.\n\nPrecedencia: sistema gestionado > CLI > local > proyecto > usuario. Las listas y ciertas claves tienen reglas de combinación específicas."
+            bodyES: "Configuración aplicada a las sesiones de Claude Code: modelo por defecto, permisos de herramientas, hooks, plugins activados y variables de entorno.\n\nPrecedencia: sistema gestionado > CLI > local > proyecto > usuario. Las listas y ciertas claves tienen reglas de combinación específicas.",
+            shortPurpose: "Model, permissions & hooks",
+            shortPurposeES: "Modelo, permisos y hooks"
         )),
         (".claude/settings.local.json", .init(
             title: "Claude Code local overrides",
             body: "Personal overrides layered on top of settings.json for this project — meant to stay out of version control (usually gitignored), so teammates don't inherit them.",
             docsURL: URL(string: "https://code.claude.com/docs/en/settings"),
             titleES: "Overrides locales de Claude Code",
-            bodyES: "Ajustes personales que se superponen a settings.json en este proyecto — pensados para quedar fuera del control de versiones (normalmente en .gitignore), así el equipo no los hereda."
+            bodyES: "Ajustes personales que se superponen a settings.json en este proyecto — pensados para quedar fuera del control de versiones (normalmente en .gitignore), así el equipo no los hereda.",
+            shortPurpose: "Personal local overrides",
+            shortPurposeES: "Ajustes personales locales"
         )),
         (".claude/mcp.json", .init(
             title: "Claude MCP servers (nonstandard)",
             body: "MCP servers for Claude in a nonstandard location. The standard project file is .mcp.json at the project root.",
             docsURL: URL(string: "https://code.claude.com/docs/en/mcp"),
             titleES: "Servidores MCP de Claude (no estándar)",
-            bodyES: "Servidores MCP para Claude en una ubicación no estándar. El archivo estándar de proyecto es .mcp.json en la raíz del proyecto."
+            bodyES: "Servidores MCP para Claude en una ubicación no estándar. El archivo estándar de proyecto es .mcp.json en la raíz del proyecto.",
+            shortPurpose: "Nonstandard MCP servers",
+            shortPurposeES: "Servidores MCP (no estándar)"
+        )),
+        (".claude/plugins/config.json", .init(
+            title: "Claude Code plugin config",
+            body: "Configuration and state for Claude Code plugins.",
+            docsURL: URL(string: "https://code.claude.com/docs/en/plugins"),
+            titleES: "Configuración de plugins",
+            bodyES: "Configuración y estado de los plugins de Claude Code.",
+            shortPurpose: "Plugin configuration",
+            shortPurposeES: "Ajustes de plugins"
+        )),
+        ("Library/Application Support/ClaudeCode/managed-settings.json", .init(
+            title: "Claude Code managed settings",
+            body: "Enterprise/administrator-managed settings enforced at the system level. Read-only here.",
+            docsURL: URL(string: "https://code.claude.com/docs/en/settings"),
+            titleES: "Ajustes gestionados de Claude Code",
+            bodyES: "Ajustes gestionados por empresa o administrador a nivel de sistema. Solo lectura aquí.",
+            shortPurpose: "Managed system settings",
+            shortPurposeES: "Ajustes gestionados"
+        )),
+        ("Library/Application Support/ClaudeCode/managed-mcp.json", .init(
+            title: "Claude Code managed MCP servers",
+            body: "Enterprise/administrator-managed MCP server configuration at the system level. Read-only here.",
+            docsURL: URL(string: "https://code.claude.com/docs/en/mcp"),
+            titleES: "Servidores MCP gestionados",
+            bodyES: "Servidores MCP gestionados por empresa o administrador a nivel de sistema. Solo lectura aquí.",
+            shortPurpose: "Managed MCP servers",
+            shortPurposeES: "MCP gestionados"
         )),
         (".mcp.json", .init(
             title: "Project MCP servers",
             body: "Standard Claude Code file for project-scoped MCP servers. Checked into the repo and shared with the team, unlike user-level servers in ~/.claude.json.",
             docsURL: URL(string: "https://code.claude.com/docs/en/mcp"),
             titleES: "Servidores MCP del proyecto",
-            bodyES: "Archivo estándar de Claude Code para servidores MCP a nivel de proyecto. Se versiona y se comparte con el equipo, a diferencia de los servidores a nivel usuario en ~/.claude.json."
+            bodyES: "Archivo estándar de Claude Code para servidores MCP a nivel de proyecto. Se versiona y se comparte con el equipo, a diferencia de los servidores a nivel usuario en ~/.claude.json.",
+            shortPurpose: "Shared project MCP servers",
+            shortPurposeES: "Servidores MCP del proyecto"
         )),
         (".codex/config.toml", .init(
             title: "Codex configuration",
             body: "Codex file (TOML): model and reasoning effort, approval policy, sandbox, MCP servers, subagents and hooks.\n\nA project-level copy overrides the user one for the same keys, and is only loaded if the project is trusted.",
             docsURL: URL(string: "https://developers.openai.com/codex/config-reference"),
             titleES: "Configuración de Codex",
-            bodyES: "Archivo de Codex (TOML): modelo y esfuerzo de razonamiento, política de aprobación, sandbox, servidores MCP, subagentes y hooks.\n\nUna copia de proyecto sobrescribe la de usuario para las mismas claves, y solo se carga si el proyecto es de confianza."
+            bodyES: "Archivo de Codex (TOML): modelo y esfuerzo de razonamiento, política de aprobación, sandbox, servidores MCP, subagentes y hooks.\n\nUna copia de proyecto sobrescribe la de usuario para las mismas claves, y solo se carga si el proyecto es de confianza.",
+            shortPurpose: "Model, sandbox & MCP",
+            shortPurposeES: "Modelo, sandbox y MCP"
+        )),
+        ("etc/codex/config.toml", .init(
+            title: "Codex system configuration",
+            body: "System-wide Codex configuration managed outside the user home directory. Read-only here.",
+            docsURL: URL(string: "https://developers.openai.com/codex/config-reference"),
+            titleES: "Configuración del sistema de Codex",
+            bodyES: "Configuración global de Codex gestionada a nivel de sistema. Solo lectura aquí.",
+            shortPurpose: "System managed config",
+            shortPurposeES: "Configuración del sistema"
+        )),
+        ("etc/codex/requirements.toml", .init(
+            title: "Codex policy requirements",
+            body: "Administrator-enforced Codex constraints (e.g. allowed approval policies and sandbox modes). Read-only here.",
+            docsURL: URL(string: "https://developers.openai.com/codex/config-reference"),
+            titleES: "Requisitos de política de Codex",
+            bodyES: "Restricciones obligatorias de Codex aplicadas por administrador (p. ej. políticas de aprobación y sandbox). Solo lectura aquí.",
+            shortPurpose: "Admin policy constraints",
+            shortPurposeES: "Políticas obligatorias"
         )),
         (".codex/hooks.json", .init(
             title: "Codex hooks",
             body: "Scripts Codex runs on lifecycle events (before/after tools, on session start…). Check that the referenced paths exist — broken hooks fail silently.",
             docsURL: URL(string: "https://developers.openai.com/codex/config-reference"),
             titleES: "Hooks de Codex",
-            bodyES: "Scripts que Codex ejecuta en eventos del ciclo de vida (antes/después de herramientas, al iniciar sesión…). Revisa que las rutas apuntadas existan — los hooks rotos fallan en silencio."
+            bodyES: "Scripts que Codex ejecuta en eventos del ciclo de vida (antes/después de herramientas, al iniciar sesión…). Revisa que las rutas apuntadas existan — los hooks rotos fallan en silencio.",
+            shortPurpose: "Lifecycle event scripts",
+            shortPurposeES: "Scripts de ciclo de vida"
         )),
         (".gemini/settings.json", .init(
             title: "Gemini CLI settings",
             body: "Gemini CLI preferences: selected authentication, theme, IDE integration, checkpoints and MCP servers.\n\nA project-level copy overrides the user one for the same keys.",
             docsURL: URL(string: "https://geminicli.com/docs/reference/configuration/"),
             titleES: "Ajustes de Gemini CLI",
-            bodyES: "Preferencias del CLI de Gemini: autenticación seleccionada, tema, integración con IDE, checkpoints y servidores MCP.\n\nUna copia de proyecto sobrescribe la de usuario para las mismas claves."
+            bodyES: "Preferencias del CLI de Gemini: autenticación seleccionada, tema, integración con IDE, checkpoints y servidores MCP.\n\nUna copia de proyecto sobrescribe la de usuario para las mismas claves.",
+            shortPurpose: "Auth, theme & MCP",
+            shortPurposeES: "Tema, auth y MCP"
+        )),
+        (".gemini/trustedFolders.json", .init(
+            title: "Gemini CLI trusted folders",
+            body: "Folders you have granted or denied trust to in Gemini CLI so project settings and extensions can load.",
+            docsURL: URL(string: "https://geminicli.com/docs/reference/configuration/"),
+            titleES: "Carpetas de confianza de Gemini CLI",
+            bodyES: "Carpetas a las que diste o negaste confianza en Gemini CLI para permitir la carga de ajustes y extensiones de proyecto.",
+            shortPurpose: "Trusted workspace folders",
+            shortPurposeES: "Carpetas de confianza"
+        )),
+        ("Library/Application Support/GeminiCli/system-defaults.json", .init(
+            title: "Gemini CLI system defaults",
+            body: "System-wide default settings for Gemini CLI. Read-only here.",
+            docsURL: URL(string: "https://geminicli.com/docs/reference/configuration/"),
+            titleES: "Valores por defecto del sistema (Gemini CLI)",
+            bodyES: "Ajustes predeterminados del sistema para Gemini CLI. Solo lectura aquí.",
+            shortPurpose: "System default settings",
+            shortPurposeES: "Valores por defecto"
+        )),
+        ("Library/Application Support/GeminiCli/settings.json", .init(
+            title: "Gemini CLI managed settings",
+            body: "System-managed overrides enforced for Gemini CLI. Read-only here.",
+            docsURL: URL(string: "https://geminicli.com/docs/reference/configuration/"),
+            titleES: "Ajustes gestionados de Gemini CLI",
+            bodyES: "Ajustes gestionados por el sistema para Gemini CLI. Solo lectura aquí.",
+            shortPurpose: "Managed system settings",
+            shortPurposeES: "Ajustes gestionados"
         )),
         (".gemini/antigravity-cli/settings.json", .init(
             title: "Antigravity CLI settings",
             body: "User preferences for the Antigravity CLI. Hooks, keybindings and MCP servers have their own configuration files.",
             docsURL: URL(string: "https://antigravity.google/docs/settings/#antigravity-cli"),
             titleES: "Ajustes de Antigravity CLI",
-            bodyES: "Preferencias de usuario de Antigravity CLI. Los hooks, los atajos y los servidores MCP tienen sus propios archivos de configuración."
+            bodyES: "Preferencias de usuario de Antigravity CLI. Los hooks, los atajos y los servidores MCP tienen sus propios archivos de configuración.",
+            shortPurpose: "CLI preferences",
+            shortPurposeES: "Preferencias del CLI"
         )),
         (".gemini/antigravity-cli/keybindings.json", .init(
             title: "Antigravity CLI keybindings",
             body: "User keyboard shortcuts for the Antigravity CLI.",
             docsURL: URL(string: "https://antigravity.google/docs/settings/#other-configuration-files"),
             titleES: "Atajos de Antigravity CLI",
-            bodyES: "Atajos de teclado del usuario para Antigravity CLI."
+            bodyES: "Atajos de teclado del usuario para Antigravity CLI.",
+            shortPurpose: "Keyboard shortcuts",
+            shortPurposeES: "Atajos de teclado"
+        )),
+        (".gemini/config/config.json", .init(
+            title: "Antigravity plugins & settings",
+            body: "Antigravity plugins and userSettings configuration. Excluded from history because it may contain secrets.",
+            docsURL: URL(string: "https://antigravity.google/docs/settings/"),
+            titleES: "Plugins y ajustes de Antigravity",
+            bodyES: "Configuración de plugins y preferencias de usuario de Antigravity. Excluido del historial porque puede contener secretos.",
+            shortPurpose: "Plugins & user settings",
+            shortPurposeES: "Plugins y ajustes"
+        )),
+        (".gemini/config/hooks.json", .init(
+            title: "Antigravity user hooks",
+            body: "Commands Antigravity runs on agent lifecycle events across workspaces.",
+            docsURL: URL(string: "https://antigravity.google/docs/settings/"),
+            titleES: "Hooks de usuario de Antigravity",
+            bodyES: "Comandos que Antigravity ejecuta en eventos del ciclo de vida en todos los espacios de trabajo.",
+            shortPurpose: "Lifecycle event hooks",
+            shortPurposeES: "Hooks de ciclo de vida"
+        )),
+        (".agents/hooks.json", .init(
+            title: "Antigravity workspace hooks",
+            body: "Workspace-scoped lifecycle hooks for Antigravity.",
+            docsURL: URL(string: "https://antigravity.google/docs/settings/"),
+            titleES: "Hooks del workspace de Antigravity",
+            bodyES: "Hooks de ciclo de vida definidos para este espacio de trabajo de Antigravity.",
+            shortPurpose: "Workspace lifecycle hooks",
+            shortPurposeES: "Hooks del workspace"
         )),
         (".gemini/config/mcp_config.json", .init(
             title: "Antigravity user MCP servers",
             body: "MCP servers shared across Antigravity workspaces. A workspace can also declare its own servers in .agents/mcp_config.json.",
             docsURL: URL(string: "https://antigravity.google/docs/mcp/"),
             titleES: "Servidores MCP de usuario de Antigravity",
-            bodyES: "Servidores MCP compartidos entre los espacios de trabajo de Antigravity. Cada espacio puede declarar sus propios servidores en .agents/mcp_config.json."
+            bodyES: "Servidores MCP compartidos entre los espacios de trabajo de Antigravity. Cada espacio puede declarar sus propios servidores en .agents/mcp_config.json.",
+            shortPurpose: "User MCP servers",
+            shortPurposeES: "Servidores MCP de usuario"
         )),
         (".agents/mcp_config.json", .init(
             title: "Antigravity workspace MCP servers",
             body: "MCP servers declared for this workspace. The shared user configuration lives in ~/.gemini/config/mcp_config.json.",
             docsURL: URL(string: "https://antigravity.google/docs/mcp/"),
             titleES: "Servidores MCP del espacio de trabajo de Antigravity",
-            bodyES: "Servidores MCP declarados para este espacio de trabajo. La configuración compartida del usuario está en ~/.gemini/config/mcp_config.json."
+            bodyES: "Servidores MCP declarados para este espacio de trabajo. La configuración compartida del usuario está en ~/.gemini/config/mcp_config.json.",
+            shortPurpose: "Workspace MCP servers",
+            shortPurposeES: "Servidores MCP del workspace"
         )),
         (".gemini/antigravity/mcp_config.json", .init(
             title: "Antigravity MCP (legacy)",
             body: "Pre-migration location. If ~/.gemini/config/mcp_config.json exists, this file may be ignored — verify before editing.",
             docsURL: nil,
             titleES: "MCP de Antigravity (legacy)",
-            bodyES: "Ubicación anterior a la migración. Si existe ~/.gemini/config/mcp_config.json, este archivo puede estar ignorado — verifica antes de editar."
+            bodyES: "Ubicación anterior a la migración. Si existe ~/.gemini/config/mcp_config.json, este archivo puede estar ignorado — verifica antes de editar.",
+            shortPurpose: "Legacy MCP servers",
+            shortPurposeES: "Servidores MCP (legado)"
         )),
         (".cursor/mcp.json", .init(
             title: "Cursor / Grok Build MCP servers",
             body: "MCP servers (mcpServers) for the Agents Window (formerly Cursor); Grok Build Terminal UI also reads this file for compatibility alongside [mcp_servers] in config.toml. The user file applies to every workspace; a project's .cursor/mcp.json applies to that project. Inventoried read-only here.",
             docsURL: URL(string: "https://docs.grok.com/build/agents-window/mcp"),
             titleES: "Servidores MCP de Cursor / Grok Build",
-            bodyES: "Servidores MCP (mcpServers) para Agents Window (antes Cursor); Grok Build Terminal UI también lee este archivo por compatibilidad junto con [mcp_servers] en config.toml. El archivo de usuario aplica a todos los workspaces; .cursor/mcp.json en un proyecto aplica solo a ese proyecto. Aquí se inventaría en solo lectura."
+            bodyES: "Servidores MCP (mcpServers) para Agents Window (antes Cursor); Grok Build Terminal UI también lee este archivo por compatibilidad junto con [mcp_servers] en config.toml. El archivo de usuario aplica a todos los workspaces; .cursor/mcp.json en un proyecto aplica solo a ese proyecto. Aquí se inventaría en solo lectura.",
+            shortPurpose: "MCP servers",
+            shortPurposeES: "Servidores MCP"
         )),
         (".cursor/cli-config.json", .init(
             title: "Legacy Cursor CLI configuration",
             body: "Global JSON settings for older Cursor CLI versions (permissions, editor mode, model). Grok Build Terminal UI replaced this file with ~/.grok/config.toml (TOML). Inventoried read-only here.",
             docsURL: URL(string: "https://docs.grok.com/build/settings/reference"),
             titleES: "Configuración de Cursor CLI (legado)",
-            bodyES: "Ajustes globales en JSON de versiones anteriores de Cursor CLI (permisos, modo de editor, modelo). Grok Build Terminal UI sustituyó este archivo por ~/.grok/config.toml (TOML). Aquí se inventaría en solo lectura."
+            bodyES: "Ajustes globales en JSON de versiones anteriores de Cursor CLI (permisos, modo de editor, modelo). Grok Build Terminal UI sustituyó este archivo por ~/.grok/config.toml (TOML). Aquí se inventaría en solo lectura.",
+            shortPurpose: "Legacy CLI settings",
+            shortPurposeES: "Ajustes CLI (legado)"
         )),
         (".cursor/hooks.json", .init(
             title: "Cursor / Grok Build Agents Window hooks",
             body: "Lifecycle hooks (version: 1, camelCase events) for the Agents Window; Grok Build Terminal UI also reads this file for compatibility alongside .grok/hooks/*.json (PascalCase events). Hook scripts are inspected, never executed. Inventoried read-only here.",
             docsURL: URL(string: "https://docs.grok.com/build/agents-window/hooks"),
             titleES: "Hooks de Cursor / Grok Build (Agents Window)",
-            bodyES: "Hooks de ciclo de vida (version: 1, eventos camelCase) para Agents Window; Grok Build Terminal UI también lee este archivo por compatibilidad junto con .grok/hooks/*.json (eventos PascalCase). Los scripts se inspeccionan, nunca se ejecutan. Aquí se inventaría en solo lectura."
+            bodyES: "Hooks de ciclo de vida (version: 1, eventos camelCase) para Agents Window; Grok Build Terminal UI también lee este archivo por compatibilidad junto con .grok/hooks/*.json (eventos PascalCase). Los scripts se inspeccionan, nunca se ejecutan. Aquí se inventaría en solo lectura.",
+            shortPurpose: "Lifecycle event hooks",
+            shortPurposeES: "Hooks de ciclo de vida"
         )),
         (".grok/config.toml", .init(
             title: "Grok Build Terminal UI configuration",
             body: "TOML configuration for Grok Build Terminal UI (successor to Cursor CLI). ~/.grok/config.toml holds user defaults, models, permissions and [mcp_servers]; project .grok/config.toml is scoped to MCP servers, plugins and permission rules. Inventoried read-only here.",
             docsURL: URL(string: "https://docs.grok.com/build/settings/reference"),
             titleES: "Configuración de Grok Build Terminal UI",
-            bodyES: "Configuración TOML de Grok Build Terminal UI (sucesor de Cursor CLI). ~/.grok/config.toml guarda preferencias de usuario, modelos, permisos y [mcp_servers]; .grok/config.toml en proyecto se limita a servidores MCP, plugins y reglas de permisos. Aquí se inventaría en solo lectura."
+            bodyES: "Configuración TOML de Grok Build Terminal UI (sucesor de Cursor CLI). ~/.grok/config.toml guarda preferencias de usuario, modelos, permisos y [mcp_servers]; .grok/config.toml en proyecto se limita a servidores MCP, plugins y reglas de permisos. Aquí se inventaría en solo lectura.",
+            shortPurpose: "Models, permissions & MCP",
+            shortPurposeES: "Modelos, permisos y MCP"
         )),
         (".copilot/settings.json", .init(
             title: "Copilot CLI settings",
             body: "GitHub Copilot CLI user settings (JSONC): model, theme, trusted folders and other preferences. Inventoried read-only here.",
             docsURL: URL(string: "https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-config-dir-reference"),
             titleES: "Ajustes de Copilot CLI",
-            bodyES: "Ajustes de usuario de GitHub Copilot CLI (JSONC): modelo, tema, carpetas de confianza y otras preferencias. Aquí se inventaría en solo lectura."
+            bodyES: "Ajustes de usuario de GitHub Copilot CLI (JSONC): modelo, tema, carpetas de confianza y otras preferencias. Aquí se inventaría en solo lectura.",
+            shortPurpose: "Model, theme & folders",
+            shortPurposeES: "Modelo, tema y carpetas"
         )),
         (".copilot/config.json", .init(
             title: "Copilot CLI state",
             body: "State maintained by Copilot CLI, which may include authentication data. Watched live, without history. Inventoried read-only here.",
             docsURL: URL(string: "https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-config-dir-reference"),
             titleES: "Estado de Copilot CLI",
-            bodyES: "Estado mantenido por Copilot CLI, que puede incluir datos de autenticación. Se vigila en vivo, sin historial. Aquí se inventaría en solo lectura."
+            bodyES: "Estado mantenido por Copilot CLI, que puede incluir datos de autenticación. Se vigila en vivo, sin historial. Aquí se inventaría en solo lectura.",
+            shortPurpose: "Runtime state & auth",
+            shortPurposeES: "Estado y autenticación"
         )),
         (".copilot/mcp-config.json", .init(
             title: "Copilot CLI MCP servers",
             body: "User-level MCP servers for GitHub Copilot CLI. Inventoried read-only here.",
             docsURL: URL(string: "https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-config-dir-reference"),
             titleES: "Servidores MCP de Copilot CLI",
-            bodyES: "Servidores MCP a nivel usuario de GitHub Copilot CLI. Aquí se inventaría en solo lectura."
+            bodyES: "Servidores MCP a nivel usuario de GitHub Copilot CLI. Aquí se inventaría en solo lectura.",
+            shortPurpose: "User MCP servers",
+            shortPurposeES: "Servidores MCP"
         )),
         (".copilot/permissions-config.json", .init(
             title: "Copilot CLI permissions",
             body: "Tool and path permissions remembered by Copilot CLI. Runtime permission decisions are not inferred. Inventoried read-only here.",
             docsURL: URL(string: "https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-config-dir-reference"),
             titleES: "Permisos de Copilot CLI",
-            bodyES: "Permisos de herramientas y rutas que recuerda Copilot CLI. Las decisiones de permisos en tiempo de ejecución no se infieren. Aquí se inventaría en solo lectura."
+            bodyES: "Permisos de herramientas y rutas que recuerda Copilot CLI. Las decisiones de permisos en tiempo de ejecución no se infieren. Aquí se inventaría en solo lectura.",
+            shortPurpose: "Remembered permissions",
+            shortPurposeES: "Permisos guardados"
         )),
         (".copilot/providers.json", .init(
             title: "Copilot CLI model providers",
             body: "Custom model providers for Copilot CLI. May hold credentials: excluded from history. Inventoried read-only here.",
             docsURL: URL(string: "https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-config-dir-reference"),
             titleES: "Proveedores de modelos de Copilot CLI",
-            bodyES: "Proveedores de modelos personalizados de Copilot CLI. Puede contener credenciales: excluido del historial. Aquí se inventaría en solo lectura."
+            bodyES: "Proveedores de modelos personalizados de Copilot CLI. Puede contener credenciales: excluido del historial. Aquí se inventaría en solo lectura.",
+            shortPurpose: "Custom model providers",
+            shortPurposeES: "Proveedores de modelos"
         )),
         (".copilot/copilot-instructions.md", .init(
             title: "Copilot CLI global instructions",
             body: "User-level instructions Copilot CLI adds in every repository. Inventoried read-only here.",
             docsURL: URL(string: "https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-config-dir-reference"),
             titleES: "Instrucciones globales de Copilot CLI",
-            bodyES: "Instrucciones de usuario que Copilot CLI añade en todos los repositorios. Aquí se inventaría en solo lectura."
+            bodyES: "Instrucciones de usuario que Copilot CLI añade en todos los repositorios. Aquí se inventaría en solo lectura.",
+            shortPurpose: "Global instructions",
+            shortPurposeES: "Instrucciones globales"
         )),
         (".github/copilot-instructions.md", .init(
             title: "Copilot repository instructions",
             body: "Repository-wide custom instructions for GitHub Copilot. Path-specific files live in .github/instructions/*.instructions.md. Inventoried read-only here.",
             docsURL: URL(string: "https://docs.github.com/en/copilot/how-tos/configure-custom-instructions/add-repository-instructions"),
             titleES: "Instrucciones de repositorio de Copilot",
-            bodyES: "Instrucciones personalizadas de GitHub Copilot para todo el repositorio. Las específicas por ruta viven en .github/instructions/*.instructions.md. Aquí se inventaría en solo lectura."
+            bodyES: "Instrucciones personalizadas de GitHub Copilot para todo el repositorio. Las específicas por ruta viven en .github/instructions/*.instructions.md. Aquí se inventaría en solo lectura.",
+            shortPurpose: "Repository instructions",
+            shortPurposeES: "Instrucciones del repo"
         )),
         (".github/mcp.json", .init(
             title: "Copilot repository MCP servers",
             body: "MCP servers declared for GitHub Copilot in this repository. Inventoried read-only here.",
             docsURL: URL(string: "https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-config-dir-reference"),
             titleES: "Servidores MCP de Copilot del repositorio",
-            bodyES: "Servidores MCP declarados para GitHub Copilot en este repositorio. Aquí se inventaría en solo lectura."
+            bodyES: "Servidores MCP declarados para GitHub Copilot en este repositorio. Aquí se inventaría en solo lectura.",
+            shortPurpose: "Repository MCP servers",
+            shortPurposeES: "Servidores MCP del repo"
         )),
         (".codeium/windsurf/memories/global_rules.md", .init(
             title: "Windsurf / Devin Desktop global rules",
             body: "Single always-on rules file applied to every workspace (6,000-character limit). Inventoried read-only here.",
             docsURL: URL(string: "https://docs.devin.ai/desktop/cascade/memories"),
             titleES: "Reglas globales de Windsurf / Devin Desktop",
-            bodyES: "Archivo único de reglas siempre activo en todos los workspaces (límite de 6000 caracteres). Aquí se inventaría en solo lectura."
+            bodyES: "Archivo único de reglas siempre activo en todos los workspaces (límite de 6000 caracteres). Aquí se inventaría en solo lectura.",
+            shortPurpose: "Always-on global rules",
+            shortPurposeES: "Reglas globales activas"
         )),
         (".config/devin/mcp_config.json", .init(
             title: "Devin Desktop MCP servers",
             body: "User MCP configuration for Devin Local. Project files can define their own servers. Inventoried read-only here.",
             docsURL: URL(string: "https://docs.devin.ai/desktop/devin-local/customizations#mcp-servers"),
             titleES: "Servidores MCP de Devin Desktop",
-            bodyES: "Configuración MCP de usuario de Devin Local. Los archivos de proyecto pueden definir sus propios servidores. Se inspecciona en modo de solo lectura."
+            bodyES: "Configuración MCP de usuario de Devin Local. Los archivos de proyecto pueden definir sus propios servidores. Se inspecciona en modo de solo lectura.",
+            shortPurpose: "User MCP servers",
+            shortPurposeES: "Servidores MCP de usuario"
         )),
         (".devin/mcp_config.json", .init(
             title: "Devin Local project MCP servers",
             body: "MCP servers shared with the project. Each developer can override them in .devin/mcp_config.local.json.",
             docsURL: URL(string: "https://docs.devin.ai/desktop/devin-local/customizations#mcp-servers"),
             titleES: "Servidores MCP de proyecto de Devin Local",
-            bodyES: "Servidores MCP que se comparten con el proyecto. Cada desarrollador puede sobrescribirlos en .devin/mcp_config.local.json."
+            bodyES: "Servidores MCP que se comparten con el proyecto. Cada desarrollador puede sobrescribirlos en .devin/mcp_config.local.json.",
+            shortPurpose: "Project MCP servers",
+            shortPurposeES: "Servidores MCP del proyecto"
         )),
         (".devin/mcp_config.local.json", .init(
             title: "Devin Local personal MCP overrides",
             body: "Personal MCP overrides for this project. This file is excluded from history.",
             docsURL: URL(string: "https://docs.devin.ai/desktop/devin-local/customizations#mcp-servers"),
             titleES: "Anulaciones MCP personales de Devin Local",
-            bodyES: "Cambios MCP personales para este proyecto. Este archivo se excluye del historial."
+            bodyES: "Cambios MCP personales para este proyecto. Este archivo se excluye del historial.",
+            shortPurpose: "Personal MCP overrides",
+            shortPurposeES: "MCP personales locales"
         )),
         (".config/devin/config.json", devinLocalConfig),
         (".devin/config.json", devinLocalConfig),
@@ -408,70 +756,99 @@ enum DocsCatalog {
             body: "Commands or prompts configured for Devin Local lifecycle events. Event names are top-level keys.",
             docsURL: URL(string: "https://docs.devin.ai/cli/extensibility/hooks/overview"),
             titleES: "Hooks de proyecto de Devin Local",
-            bodyES: "Comandos o prompts configurados para los eventos del ciclo de vida de Devin Local. Los nombres de eventos son claves de primer nivel."
+            bodyES: "Comandos o prompts configurados para los eventos del ciclo de vida de Devin Local. Los nombres de eventos son claves de primer nivel.",
+            shortPurpose: "Lifecycle event hooks",
+            shortPurposeES: "Hooks de ciclo de vida"
         )),
         (".codeium/mcp_config.json", .init(
             title: "Devin Desktop MCP servers (FAQ location)",
             body: "MCP config location listed in the Devin Desktop FAQ. The MCP page documents ~/.config/devin/mcp_config.json instead; which one a session loads is not verified. Inventoried read-only here.",
             docsURL: URL(string: "https://docs.devin.ai/desktop/devin-desktop-faq"),
             titleES: "Servidores MCP de Devin Desktop (ubicación del FAQ)",
-            bodyES: "Ubicación de la config MCP que cita el FAQ de Devin Desktop. La página de MCP documenta ~/.config/devin/mcp_config.json; no se verifica cuál carga una sesión. Aquí se inventaría en solo lectura."
+            bodyES: "Ubicación de la config MCP que cita el FAQ de Devin Desktop. La página de MCP documenta ~/.config/devin/mcp_config.json; no se verifica cuál carga una sesión. Aquí se inventaría en solo lectura.",
+            shortPurpose: "MCP servers (FAQ path)",
+            shortPurposeES: "Servidores MCP (FAQ)"
         )),
         (".codeium/windsurf/mcp_config.json", .init(
             title: "Windsurf MCP servers (legacy)",
             body: "MCP config location used by Windsurf before the Devin Desktop rename. Inventoried read-only here.",
             docsURL: URL(string: "https://docs.devin.ai/desktop/devin-desktop-faq"),
             titleES: "Servidores MCP de Windsurf (legacy)",
-            bodyES: "Ubicación de la config MCP que usaba Windsurf antes de renombrarse Devin Desktop. Aquí se inventaría en solo lectura."
+            bodyES: "Ubicación de la config MCP que usaba Windsurf antes de renombrarse Devin Desktop. Aquí se inventaría en solo lectura.",
+            shortPurpose: "Legacy MCP servers",
+            shortPurposeES: "Servidores MCP (legado)"
         )),
         (".codeium/windsurf/hooks.json", .init(
             title: "Windsurf / Devin Desktop user hooks",
             body: "Commands Cascade runs on agent events, for every workspace. System and workspace hooks.json files are combined with it. Inventoried read-only here.",
             docsURL: URL(string: "https://docs.devin.ai/desktop/cascade/hooks"),
             titleES: "Hooks de usuario de Windsurf / Devin Desktop",
-            bodyES: "Comandos que Cascade ejecuta en eventos del agente, en todos los workspaces. Se combinan con los hooks.json de sistema y de workspace. Aquí se inventaría en solo lectura."
+            bodyES: "Comandos que Cascade ejecuta en eventos del agente, en todos los workspaces. Se combinan con los hooks.json de sistema y de workspace. Aquí se inventaría en solo lectura.",
+            shortPurpose: "Lifecycle event hooks",
+            shortPurposeES: "Hooks de ciclo de vida"
         )),
         (".devin/hooks.json", .init(
             title: "Devin Desktop workspace hooks",
             body: "Workspace hooks for Cascade. Takes precedence over the legacy .windsurf/hooks.json. Inventoried read-only here.",
             docsURL: URL(string: "https://docs.devin.ai/desktop/cascade/hooks"),
             titleES: "Hooks de workspace de Devin Desktop",
-            bodyES: "Hooks de workspace de Cascade. Tiene prioridad sobre el .windsurf/hooks.json legacy. Aquí se inventaría en solo lectura."
+            bodyES: "Hooks de workspace de Cascade. Tiene prioridad sobre el .windsurf/hooks.json legacy. Aquí se inventaría en solo lectura.",
+            shortPurpose: "Workspace lifecycle hooks",
+            shortPurposeES: "Hooks del workspace"
         )),
         (".windsurf/hooks.json", .init(
             title: "Windsurf workspace hooks (legacy)",
             body: "Used only when .devin/hooks.json is absent or defines no hooks. Inventoried read-only here.",
             docsURL: URL(string: "https://docs.devin.ai/desktop/cascade/hooks"),
             titleES: "Hooks de workspace de Windsurf (legacy)",
-            bodyES: "Solo se usa si .devin/hooks.json no existe o no define hooks. Aquí se inventaría en solo lectura."
+            bodyES: "Solo se usa si .devin/hooks.json no existe o no define hooks. Aquí se inventaría en solo lectura.",
+            shortPurpose: "Legacy workspace hooks",
+            shortPurposeES: "Hooks (legado)"
         )),
         (".windsurfrules", .init(
             title: "Windsurf rules (legacy single file)",
             body: "Legacy workspace rules file, still read. New rules belong in .devin/rules/*.md (preferred) or .windsurf/rules/*.md. Inventoried read-only here.",
             docsURL: URL(string: "https://docs.devin.ai/desktop/devin-desktop-faq"),
             titleES: "Reglas de Windsurf (archivo único legacy)",
-            bodyES: "Archivo de reglas de workspace legacy, todavía se lee. Las reglas nuevas van en .devin/rules/*.md (preferido) o .windsurf/rules/*.md. Aquí se inventaría en solo lectura."
+            bodyES: "Archivo de reglas de workspace legacy, todavía se lee. Las reglas nuevas van en .devin/rules/*.md (preferido) o .windsurf/rules/*.md. Aquí se inventaría en solo lectura.",
+            shortPurpose: "Legacy workspace rules",
+            shortPurposeES: "Reglas del workspace (legado)"
         )),
         ("Library/Application Support/Claude/claude_desktop_config.json", .init(
             title: "Claude Desktop configuration",
             body: "Local MCP servers Claude Desktop launches at startup (mcpServers: command, args, env). Restart the app after changes. Remote connectors and extensions are managed in the app. Excluded from history: env values often hold secrets. Inventoried read-only here.",
             docsURL: URL(string: "https://modelcontextprotocol.io/docs/develop/connect-local-servers"),
             titleES: "Configuración de Claude Desktop",
-            bodyES: "Servidores MCP locales que Claude Desktop lanza al arrancar (mcpServers: command, args, env). Reinicia la app tras cambiarlo. Los conectores remotos y las extensiones se gestionan en la app. Excluido del historial: los valores de env suelen contener secretos. Aquí se inventaría en solo lectura."
+            bodyES: "Servidores MCP locales que Claude Desktop lanza al arrancar (mcpServers: command, args, env). Reinicia la app tras cambiarlo. Los conectores remotos y las extensiones se gestionan en la app. Excluido del historial: los valores de env suelen contener secretos. Aquí se inventaría en solo lectura.",
+            shortPurpose: "Local MCP servers",
+            shortPurposeES: "Servidores MCP locales"
         )),
         ("opencode.json", .init(
             title: "OpenCode configuration",
             body: "Providers (API keys/endpoints), default model, custom agents, MCP servers and keybindings.\n\nIt declares $schema: the file is validatable against the official schema. A project-level copy merges with, and takes precedence over, the user one.",
             docsURL: nil,
             titleES: "Configuración de OpenCode",
-            bodyES: "Providers (API keys/endpoints), modelo por defecto, agentes personalizados, MCP servers y atajos de teclado.\n\nDeclara $schema: el archivo es validable contra el esquema oficial. Una copia de proyecto se combina con la de usuario y tiene prioridad sobre ella."
+            bodyES: "Providers (API keys/endpoints), modelo por defecto, agentes personalizados, MCP servers y atajos de teclado.\n\nDeclara $schema: el archivo es validable contra el esquema oficial. Una copia de proyecto se combina con la de usuario y tiene prioridad sobre ella.",
+            shortPurpose: "Providers, models & MCP",
+            shortPurposeES: "Proveedores, modelos y MCP"
         )),
         ("opencode.jsonc", .init(
             title: "OpenCode configuration (JSONC)",
             body: "Same as opencode.json, with comments allowed.",
             docsURL: nil,
             titleES: "Configuración de OpenCode (JSONC)",
-            bodyES: "Igual que opencode.json, mismo esquema pero con comentarios permitidos."
+            bodyES: "Igual que opencode.json, mismo esquema pero con comentarios permitidos.",
+            shortPurpose: "Providers, models & MCP",
+            shortPurposeES: "Proveedores, modelos y MCP"
+        )),
+        ("tui.json", .init(
+            title: "OpenCode TUI settings",
+            body: "Terminal UI appearance, theme and keybinding preferences for OpenCode.",
+            docsURL: nil,
+            titleES: "Ajustes de la TUI de OpenCode",
+            bodyES: "Preferencias de apariencia, tema y atajos de la interfaz de terminal de OpenCode.",
+            shortPurpose: "Terminal UI preferences",
+            shortPurposeES: "Preferencias de la TUI"
         )),
     ]
 

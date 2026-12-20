@@ -620,25 +620,37 @@ private struct AgentFileStrip: View {
                             }
                         }
                     } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "sparkles")
-                                .font(.system(size: 11))
-                            Text(activeSkill.map { "\(L("Skills")): \($0.displayName)" } ?? "\(L("Skills")) (\(skillFiles.count))")
-                                .font(.system(size: 12, weight: activeSkill != nil ? .semibold : .medium))
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 5) {
+                                Image(systemName: "sparkles")
+                                    .font(.system(size: 11))
+                                Text(activeSkill.map { "\(L("Skills")): \($0.displayName)" } ?? "\(L("Skills")) (\(skillFiles.count))")
+                                    .font(.system(size: 12, weight: activeSkill != nil ? .semibold : .medium))
+                                Image(systemName: "chevron.down")
+                                    .font(.system(size: 9, weight: .semibold))
+                                    .foregroundStyle(theme.inkMuted)
+                            }
+                            .frame(minHeight: 19)
+                            .foregroundStyle(activeSkill != nil ? theme.inkPrimary : theme.inkSecondary)
+                            Text(L("Reusable instructions"))
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(activeSkill != nil ? theme.inkSecondary : theme.inkMuted)
+                                .lineLimit(1)
                         }
-                        .foregroundStyle(activeSkill != nil ? theme.inkPrimary : theme.inkSecondary)
                         .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
+                        .padding(.vertical, 6)
                         .background(activeSkill != nil ? theme.card : Color.clear, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous)
                             .strokeBorder(activeSkill != nil ? theme.border : theme.subtleBorder, lineWidth: 1))
                     }
                     .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
                     .fixedSize()
+                    .help(L("Skills package reusable instructions and resources that the agent loads when needed."))
                 }
             }
             .padding(.horizontal, 18)
-            .padding(.vertical, 9)
+            .padding(.vertical, 8)
         }
         .background(theme.sidebar.opacity(0.65))
     }
@@ -647,39 +659,56 @@ private struct AgentFileStrip: View {
         let selected = file.path == activePath
         let hasExternal = store.externalChanges[file.path] != nil
         let isDirty = store.dirtyPaths.contains(file.path)
+        let fileDoc = DocsCatalog.fileDoc(for: file.path)
+        let brief = DocsCatalog.briefPurpose(for: file)
+        let displayPath = file.path.replacingOccurrences(of: AppPaths.home, with: "~")
+        let tooltip: String = {
+            if let doc = fileDoc {
+                let firstParagraph = doc.localizedBody.components(separatedBy: "\n\n").first ?? doc.localizedBody
+                return "\(doc.localizedTitle) — \(firstParagraph)\n\(displayPath)"
+            }
+            return "\(brief)\n\(displayPath)"
+        }()
         return Button {
             store.selectedPath = file.path
         } label: {
-            HStack(spacing: 6) {
-                Text(file.displayName)
-                    .font(.system(size: 12, weight: selected ? .semibold : .medium, design: .monospaced))
-                    .foregroundStyle(selected ? theme.inkPrimary : theme.inkSecondary)
-                if isDirty {
-                    StatusDot(tone: .accent, size: 6)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(file.displayName)
+                        .font(.system(size: 12, weight: selected ? .semibold : .medium, design: .monospaced))
+                        .foregroundStyle(selected ? theme.inkPrimary : theme.inkSecondary)
+                    if isDirty {
+                        StatusDot(tone: .accent, size: 6)
+                    }
+                    if hasExternal {
+                        StatusPill(text: L("External"), tone: .accent)
+                    } else if !file.issues.isEmpty {
+                        let hasError = file.issues.contains { $0.severity == .error }
+                        StatusPill(
+                            text: file.issues.count == 1 ? L("1 warning") : L("%d warnings", file.issues.count),
+                            tone: hasError ? .error : .warning
+                        )
+                    } else if file.readOnly {
+                        Image(systemName: "lock.fill")
+                            .font(.system(size: 9))
+                            .foregroundStyle(theme.inkMuted)
+                    }
                 }
-                if hasExternal {
-                    StatusPill(text: L("External"), tone: .accent)
-                } else if !file.issues.isEmpty {
-                    let hasError = file.issues.contains { $0.severity == .error }
-                    StatusPill(
-                        text: file.issues.count == 1 ? L("1 warning") : L("%d warnings", file.issues.count),
-                        tone: hasError ? .error : .warning
-                    )
-                } else if file.readOnly {
-                    Image(systemName: "lock.fill")
-                        .font(.system(size: 9))
-                        .foregroundStyle(theme.inkMuted)
-                }
+                .frame(minHeight: 19)
+                Text(brief)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(selected ? theme.inkSecondary : theme.inkMuted)
+                    .lineLimit(1)
             }
             .padding(.horizontal, 10)
-            .padding(.vertical, 5)
+            .padding(.vertical, 6)
             .background(selected ? theme.card : Color.clear, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous)
                 .strokeBorder(selected ? theme.border : Color.clear, lineWidth: 1))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(file.path.replacingOccurrences(of: AppPaths.home, with: "~"))
+        .help(tooltip)
         .contextMenu {
             Button(L("Show in Finder")) { store.revealInFinder(file.path) }
             Button(L("Open with default app")) { store.openInDefaultApp(file.path) }

@@ -187,5 +187,56 @@ struct DocsCatalogTests {
         #expect(!DocsCatalog.isInternalStateKey(filePath: "/Users/fixture/.claude/settings.json", keyPath: ["someCustomFutureSetting"]))
         #expect(!DocsCatalog.isInternalStateKey(filePath: "/Users/fixture/.codex/config.toml", keyPath: ["totally_unknown_key"]))
     }
+
+    @Test func fileDocsExposeBilingualBriefPurposes() throws {
+        let env = try TestEnvironment(); defer { env.teardown() }
+        let savedLang = Loc.shared.lang
+        defer { Loc.shared.lang = savedLang }
+
+        let paths = [
+            ".codex/AGENTS.md",
+            "repo/AGENTS.md",
+            ".codex/AGENTS.override.md",
+            ".codex/auth.json",
+            ".codex/config.toml",
+            ".codex/hooks.json",
+            ".codex/rules/default.rules",
+            ".codex/work.config.toml",
+            ".claude/settings.json",
+            ".claude/CLAUDE.md",
+            "repo/CLAUDE.local.md",
+            ".claude.json",
+            ".gemini/settings.json",
+            ".gemini/trustedFolders.json",
+            ".gemini/config/config.json",
+            ".gemini/config/hooks.json",
+            ".config/opencode/opencode.json",
+            ".config/opencode/tui.json",
+        ]
+        for rel in paths {
+            let doc = try #require(DocsCatalog.fileDoc(for: env.path(rel)), "missing fileDoc for \(rel)")
+            #expect(doc.shortPurpose?.isEmpty == false, "missing EN shortPurpose for \(rel)")
+            #expect(doc.shortPurposeES?.isEmpty == false, "missing ES shortPurpose for \(rel)")
+            Loc.shared.lang = .en
+            let en = doc.localizedShortPurpose
+            Loc.shared.lang = .es
+            let es = doc.localizedShortPurpose
+            #expect(!en.isEmpty && !es.isEmpty)
+        }
+
+        // AGENTS.md distinguishes global vs project brief purpose.
+        Loc.shared.lang = .es
+        let globalAgents = try #require(DocsCatalog.fileDoc(for: env.path(".codex/AGENTS.md")))
+        let projectAgents = try #require(DocsCatalog.fileDoc(for: env.path("repo/AGENTS.md")))
+        #expect(globalAgents.localizedShortPurpose != projectAgents.localizedShortPurpose)
+
+        // Fallback briefPurpose works for undocumented files in both languages.
+        let unknown = TrackedFile(path: env.path("custom/unknown.json"), format: .json, role: .permissions,
+                                  volatile: false, excludeFromHistory: false, readOnly: false, exists: true, size: 0)
+        Loc.shared.lang = .en
+        #expect(DocsCatalog.briefPurpose(for: unknown) == "Permission rules")
+        Loc.shared.lang = .es
+        #expect(DocsCatalog.briefPurpose(for: unknown) == "Reglas de permisos")
+    }
 }
 }

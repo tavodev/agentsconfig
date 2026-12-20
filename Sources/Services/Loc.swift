@@ -1074,6 +1074,17 @@ final class Loc {
         "Security audit, hooks map & diagnostics export": "Auditoría de seguridad, mapa de hooks y diagnósticos",
         "Export or import redacted configuration bundles": "Exportar o importar configuraciones redactadas",
         "Appearance, privacy, history encryption & roots": "Apariencia, privacidad, cifrado del historial y carpetas",
+        "Agent settings": "Ajustes del agente",
+        "Agent instructions": "Instrucciones del agente",
+        "Lifecycle hooks": "Hooks de ciclo de vida",
+        "Permission rules": "Reglas de permisos",
+        "Reusable skill": "Skill reutilizable",
+        "Custom sub-agent": "Subagente personalizado",
+        "Plugin configuration": "Configuración de plugins",
+        "Runtime state": "Estado de ejecución",
+        "Configuration file": "Archivo de configuración",
+        "Reusable instructions": "Instrucciones reutilizables",
+        "Skills package reusable instructions and resources that the agent loads when needed.": "Las skills empaquetan instrucciones y recursos reutilizables que el agente carga cuando los necesita.",
     ]
 }
 
