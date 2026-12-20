@@ -49,6 +49,28 @@ Publication review and decisions are tracked in
 [#5](https://github.com/tavodev/agentsconfig/issues/5). Raw logs, temporary paths
 and session inventories are not part of the documentation shipped to readers.
 
+## Release 0.4.0
+
+On 2026-12-20 the 0.4.0 / build 7 candidate (`3023932`, tag `v0.4.0`) was
+verified on macOS 26.7.3 (25G342) and Xcode 26.1.1 (17B100) with XcodeGen
+2.46.0 and pinned TOMLKit 0.6.0, Yams 6.2.2 and Sparkle 2.10.0:
+
+| Check | Result |
+| --- | --- |
+| Hostless Swift tests | 432 tests in 42 suites passed (`18.17 s`) |
+| Isolated graphical suite | Compiled and partially executed; cancelled after 12 scenarios (3 passed, 9 failed) because pre-redesign UI tests still look for accessibility identifiers removed by the Control Plane redesign (`9467c16`); tracked in [#39](https://github.com/tavodev/agentsconfig/issues/39). `testSourceEditingAndNavigationLatency` was verified separately on 2026-12-19 (below). |
+| Publication guard | 0 credential-pattern findings across 195 working-tree paths, 776 history blobs and 89 commits (5 reviewed synthetic fixture matches, including the header-only PEM marker in `Tests/SecretsTests.swift`); 10 guard tests, 25 legacy-export tests and `check-agents-md.py` passed |
+| Multiprocess history | Plaintext and encrypted: four writers, 121 unique readable versions each |
+| Universal Release archive/export | `arm64` and `x86_64`; Developer ID, secure timestamp and hardened runtime on the app and all five Sparkle components; `codesign --verify --deep --strict` passed; no `get-task-allow`; bundled `THIRD_PARTY_LICENSES.md` identical; no personal or build paths in the executable |
+| Apple notarization | App and DMG accepted separately (`issues: null`); both tickets stapled and validated; Gatekeeper (`spctl`): Notarized Developer ID |
+| Sparkle feed & release assets | `sign_update --verify` passed for `AgentsConfig-0.4.0.dmg` and `appcast.xml`; `releases/latest/download/appcast.xml` redirects to `v0.4.0/appcast.xml`; downloaded `AgentsConfig-0.4.0.dmg` and `appcast.xml` match `SHA256SUMS.txt` |
+
+Updating an installed copy through Sparkle, clean-user/machine installation and
+real Intel hardware execution remain tracked in
+[#6](https://github.com/tavodev/agentsconfig/issues/6); updating the full
+`AgentsConfigUI` suite to the Control Plane views is tracked in
+[#39](https://github.com/tavodev/agentsconfig/issues/39).
+
 ## Performance work after 0.3.1
 
 On 2026-12-16 the scan, rescan and render changes for
